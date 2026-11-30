@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vida dos funcionários — demo</title>
+<style>
+  :root { --brand:#84BD00; --ink:#1C2630; --sec:#5F6B79; --line:#D4DCE3; --bg:#F7F9FB; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.4 Inter, system-ui, sans-serif; }
+  header { padding:12px 16px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; }
+  button { background:var(--brand); color:#fff; border:0; border-radius:8px; padding:8px 12px; font-weight:700; cursor:pointer; }
+  #info { color:var(--sec); font-size:12px; }
+  #view { width:100%; height:calc(100vh - 60px); display:block; }
+</style>
+<script type="importmap">{ "imports": { "three": "../../vendor/three/three.module.js", "three/addons/": "../../vendor/three/addons/" } }</script>
+</head>
+<body>
+<header>
+  <h1>Vida dos funcionários (×10)</h1>
+  <button id="bClaim">Reivindicar n3</button>
+  <button id="bRelease">Liberar n3</button>
+  <span id="info"></span>
+</header>
+<canvas id="view"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { AGENTS } from '../../js/config.js';
+import { createCharacter } from '../../js/scene/characters.js';
+import { startLife } from '../../js/scene/life.js';
+import { getMat } from '../../js/scene/materials.js';
+
+const TEST = new URLSearchParams(location.search).has('test');
+// ---------------------------------------------------------------- mundo falso: 1 andar 20×14 m
+const W = 20, D = 14, CELL = 0.25, NX = W / CELL, NZ = D / CELL;
+const desks = [];                // retângulos {x0,x1,z0,z1}
+const deskList = [];
+for (const [i, dz] of [-3, 3].entries()) for (const dx of [-6, -2, 2, 6]) deskList.push({ dx, dz, flip: i === 1 });
+for (const d of deskList) desks.push({ x0: d.dx - 0.7, x1: d.dx + 0.7, z0: d.dz - 0.35, z1: d.dz + 0.35 });
+const props = [
+  { x0: -10, x1: -9.4, z0: -0.6, z1: 0.6 },   // café
+  { x0: 9.5, x1: 10, z0: -0.3, z1: 0.3 },     // água
+  { x0: -0.6, x1: 0.6, z0: -7, z1: -6.6 },    // impressora
+];
+const obstacles = [...desks, ...props];
+const blocked = new Uint8Array(NX * NZ);
+const CLEAR = 0.25;
+for (let ix = 0; ix < NX; ix++) for (let iz = 0; iz < NZ; iz++) {
+  const x = -W / 2 + (ix + 0.5) * CELL, z = -D / 2 + (iz + 0.5) * CELL;
+  if (Math.abs(x) > W / 2 - 0.3 || Math.abs(z) > D / 2 - 0.3) { blocked[ix * NZ + iz] = 1; continue; }
+  for (const o of obstacles) if (x > o.x0 - CLEAR && x < o.x1 + CLEAR && z > o.z0 - CLEAR && z < o.z1 + CLEAR) { blocked[ix * NZ + iz] = 1; break; }
+}
+const cellOf = (p) => [clampI(Math.floor((p[0] + W / 2) / CELL), NX), clampI(Math.floor((p[1] + D / 2) / CELL), NZ)];
+function clampI(v, n) { return Math.max(0, Math.min(n - 1, v)); }
+const center = (ix, iz) => [-W / 2 + (ix + 0.5) * CELL, -D / 2 + (iz + 0.5) * CELL];
+const free = (ix, iz) => ix >= 0 && iz >= 0 && ix < NX && iz < NZ && !blocked[ix * NZ + iz];
+function nearestFree(c) {
+  if (free(c[0], c[1])) return c;
+  for (let r = 1; r < 8; r++) for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) if (free(c[0] + dx, c[1] + dz)) return [c[0] + dx, c[1] + dz];
+  return null;
+}
+// A* 8-vizinhos + suavização por linha de visão
+function astar(a, b) {
+  const key = (x, z) => x * NZ + z;
+  const g = new Float32Array(NX * NZ).fill(Infinity), came = new Int32Array(NX * NZ).fill(-1), closed = new Uint8Array(NX * NZ);
+  const h = (x, z) => Math.hypot(x - b[0], z - b[1]);
+  const open = [[h(a[0], a[1]), a[0], a[1]]]; g[key(a[0], a[1])] = 0;
+  while (open.length) {
+    let bi = 0; for (let i = 1; i < open.length; i++) if (open[i][0] < open[bi][0]) bi = i;
+    const [, x, z] = open.splice(bi, 1)[0]; const k = key(x, z);
+    if (closed[k]) continue; closed[k] = 1;
+    if (x === b[0] && z === b[1]) { const out = []; let c = k; while (c !== -1) { out.push([Math.floor(c / NZ), c % NZ]); c = came[c]; } return out.reverse(); }
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      if (!dx && !dz) continue; const nx = x + dx, nz = z + dz;
+      if (!free(nx, nz) || (dx && dz && (!free(x + dx, z) || !free(x, z + dz)))) continue;
+      const nk = key(nx, nz), ng = g[k] + (dx && dz ? 1.4142 : 1);
+      if (ng < g[nk]) { g[nk] = ng; came[nk] = k; open.push([ng + h(nx, nz), nx, nz]); }
+    }
+  }
+  return null;
+}
+function lineFree(p, q) {
+  const n = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / (CELL * 0.4));
+  for (let i = 0; i <= n; i++) { const t = i / n; const c = cellOf([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); if (!free(c[0], c[1])) return false; }
+  return true;
+}
+const pathLog = [];
+function findPath(floor, from, to) {
+  const a = nearestFree(cellOf(from)), b = nearestFree(cellOf(to));
+  if (!a || !b) return null;
+  const cells = astar(a, b); if (!cells) return null;
+  const pts = [from.slice(), ...cells.map((c) => center(c[0], c[1])), to.slice()];
+  const out = [pts[0]]; let i = 0;
+  while (i < pts.length - 1) { let j = pts.length - 1; while (j > i + 1 && !lineFree(pts[i], pts[j])) j--; out.push(pts[j]); i = j; }
+  pathLog.push(out);
+  return out;
+}
+
+const seats = {};
+const npcsDef = deskList.map((d, i) => {
+  const rot = d.flip ? Math.PI : 0, s = d.flip ? -1 : 1;
+  const pos = [d.dx, d.dz - s * 0.65];
+  const stand = [d.dx + s * 0.95, d.dz - s * 0.8];
+  const id = 'n' + i;
+  seats[id] = { floor: 0, pos, rot, stand };
+  return { id, floor: 0, sector: i % 2 ? 'b' : 'a', look: AGENTS[(i * 3) % AGENTS.length].look };
+});
+const world = {
+  floorY: [0], groups: [], seats,
+  pois: [
+    { floor: 0, type: 'coffee', pos: [-8.9, 0], face: -Math.PI / 2 },
+    { floor: 0, type: 'water', pos: [9.0, 0], face: Math.PI / 2 },
+    { floor: 0, type: 'printer', pos: [0, -6.05], face: Math.PI },
+    { floor: 0, type: 'window', pos: [0, 6.2], face: 0 },
+  ],
+  nav: { findPath },
+  elevator: { in: [-9, 6], out: [-8.5, 6] },
+};
+
+// ---------------------------------------------------------------- cena
+const canvas = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = true;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0xeef2f5);
+const floorG = new THREE.Group(); scene.add(floorG); world.groups.push(floorG);
+scene.add(new THREE.HemisphereLight(0xffffff, 0xb9c3cc, 1.8));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(6, 14, 8); sun.castShadow = true;
+Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 10, bottom: -10 }); sun.shadow.mapSize.set(1024, 1024); scene.add(sun);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+camera.position.set(0, 13, 13); camera.lookAt(0, 0, 0.5);
+const plane = new THREE.Mesh(new THREE.PlaneGeometry(W, D), getMat(0xdfe5ea)); plane.rotation.x = -Math.PI / 2; plane.receiveShadow = true; floorG.add(plane);
+const box = (o, h, color) => { const m = new THREE.Mesh(new THREE.BoxGeometry(o.x1 - o.x0, h, o.z1 - o.z0), getMat(color)); m.position.set((o.x0 + o.x1) / 2, h / 2, (o.z0 + o.z1) / 2); m.castShadow = true; m.receiveShadow = true; floorG.add(m); };
+desks.forEach((o) => box(o, 0.74, 0xf0f3f6));
+box(props[0], 1.0, 0x6b4a30); box(props[1], 1.2, 0x8fcbe8); box(props[2], 1.0, 0xc9d0d8);
+box({ x0: -2, x1: 2, z0: 6.85, z1: 7 }, 2.2, 0x9fd3ef);
+for (const p of world.pois) { const m = new THREE.Mesh(new THREE.CircleGeometry(0.18, 16), getMat(0x84bd00)); m.rotation.x = -Math.PI / 2; m.position.set(p.pos[0], 0.005, p.pos[1]); floorG.add(m); }
+for (const id in seats) {
+  const s = seats[id];
+  const c = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.08, 0.5), getMat(0x2b313b)); c.position.set(s.pos[0], 0.43, s.pos[1]); floorG.add(c);
+  const b = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.07), getMat(0x2b313b));
+  b.position.set(s.pos[0] - Math.sin(s.rot) * 0.27, 0.78, s.pos[1] - Math.cos(s.rot) * 0.27); b.rotation.y = s.rot; floorG.add(b);
+}
+
+const npcs = npcsDef.map((d) => {
+  const ch = createCharacter(d.look, { pose: 'seated', lod: 'high' });
+  ch.root.position.set(seats[d.id].pos[0], 0, seats[d.id].pos[1]);
+  ch.root.rotation.y = seats[d.id].rot;
+  ch.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  floorG.add(ch.root);
+  return { id: d.id, floor: 0, sector: d.sector, character: ch };
+});
+
+function mulberry32(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function resetHome() {
+  for (const n of npcs) {
+    const s = seats[n.id];
+    if (n.character.root.parent !== floorG) floorG.add(n.character.root);
+    n.character.root.position.set(s.pos[0], 0, s.pos[1]); n.character.root.rotation.y = s.rot;
+    n.character.setPose('seated', { instant: true });
+  }
+}
+let life = startLife(world, npcs, { random: TEST ? mulberry32(7) : Math.random });
+let paused = TEST;
+
+// ---------------------------------------------------------------- simulação/checagens
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+function distToPolyline(p, pts) {
+  let best = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], vx = b[0] - a[0], vz = b[1] - a[1], L = vx * vx + vz * vz;
+    const t = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vz) / L)) : 0;
+    best = Math.min(best, Math.hypot(p[0] - a[0] - vx * t, p[1] - a[1] - vz * t));
+  }
+  return best;
+}
+const inside = (p, o) => p[0] > o.x0 && p[0] < o.x1 && p[1] > o.z0 && p[1] < o.z1;
+const stats = { outings: 0, maxStandingRatio: 0, slotConflicts: 0, offPath: 0, insideObstacle: 0, steps: 0 };
+let prevModes = {};
+function tick(h) {
+  life.update(h);
+  const dbg = life.debug();
+  let standing = 0;
+  const visiting = [];
+  const slots = new Map();
+  for (const s of dbg) {
+    if (s.mode !== 'seated') standing++;
+    if (prevModes[s.id] === 'seated' && s.mode === 'rising') stats.outings++;
+    prevModes[s.id] = s.mode;
+    if (s.mode === 'walking' && s.path && distToPolyline(s.pos, s.path) > 0.06) stats.offPath++;
+    if ((s.mode === 'walking' || s.mode === 'visiting') && obstacles.some((o) => inside(s.pos, o))) stats.insideObstacle++;
+    if (s.mode === 'visiting') visiting.push(s);
+    if (s.slot) { if (slots.has(s.slot)) stats.slotConflicts++; slots.set(s.slot, s.id); }
+  }
+  for (let i = 0; i < visiting.length; i++) for (let j = i + 1; j < visiting.length; j++) if (dist(visiting[i].pos, visiting[j].pos) < 0.45) stats.slotConflicts++;
+  stats.maxStandingRatio = Math.max(stats.maxStandingRatio, standing / dbg.length);
+  stats.steps++;
+}
+function simulate(total, h = 0.05) { for (let t = 0; t < total; t += h) tick(h); return { ...stats }; }
+function runUntil(pred, max, h = 0.05) { for (let t = 0; t < max; t += h) { if (pred()) return true; tick(h); } return pred(); }
+const mode = (id) => life.debug().find((s) => s.id === id).mode;
+
+async function claimRelease(id) {
+  const out = {};
+  const npc = npcs.find((n) => n.id === id);
+  runUntil(() => mode(id) === 'seated', 200);
+  const p = life.claim(id);
+  out.busyDuringRise = life.isBusy(id);
+  simulate(2);
+  const ch = await p;
+  out.claimedPose = ch.pose; out.sameCharacter = ch === npc.character;
+  out.busyAfterClaim = life.isBusy(id);
+  const before = [ch.root.position.x, ch.root.position.z];
+  simulate(20);
+  out.stillWhileClaimed = dist(before, [ch.root.position.x, ch.root.position.z]) < 1e-6 && mode(id) === 'claimed';
+  ch.root.position.x = 0; ch.root.position.z = 0; ch.setActivity('walking');
+  simulate(1);
+  out.callerMoved = ch.root.position.x === 0 && ch.root.position.z === 0;
+  life.release(id);
+  runUntil(() => mode(id) === 'seated', 120);
+  const s = seats[id];
+  out.homeDist = +dist([ch.root.position.x, ch.root.position.z], s.pos).toFixed(4);
+  out.backSeated = mode(id) === 'seated' && out.homeDist < 0.01 && ch.pose === 'seated';
+  out.busyAfterReturn = life.isBusy(id);
+  // claim durante caminhada
+  let walker = null;
+  runUntil(() => (walker = life.debug().find((x) => x.mode === 'walking')), 400);
+  if (walker) {
+    const p2 = life.claim(walker.id); let ok = false; p2.then(() => { ok = true; });
+    simulate(0.2); await p2; await Promise.resolve();
+    out.walkingClaimOk = ok && mode(walker.id) === 'claimed';
+    life.release(walker.id);
+  } else out.walkingClaimOk = false;
+  // densidade zero
+  life.setDensity(0);
+  runUntil(() => life.debug().every((x) => x.mode === 'seated'), 300);
+  const o0 = stats.outings; simulate(300);
+  out.densityZeroOk = stats.outings === o0 && life.debug().every((x) => x.mode === 'seated');
+  life.setDensity(1);
+  // stop
+  simulate(60);
+  life.stop();
+  const snap = npcs.map((n) => [n.character.root.position.x, n.character.root.position.z]);
+  for (let i = 0; i < 100; i++) life.update(0.1);
+  out.stopOk = npcs.every((n, i) => dist(snap[i], [n.character.root.position.x, n.character.root.position.z]) < 1e-9);
+  return out;
+}
+function restart() {
+  life.stop(); resetHome();
+  life = startLife(world, npcs, { random: mulberry32(11), interval: [6, 14] });
+  paused = false;
+}
+
+document.getElementById('bClaim').onclick = async () => { const ch = await life.claim('n3'); ch.root.position.x += 0; document.getElementById('info').textContent = 'n3 reivindicado (em pé)'; };
+document.getElementById('bRelease').onclick = () => { life.release('n3'); document.getElementById('info').textContent = 'n3 liberado'; };
+
+function resize() { const w = canvas.clientWidth, h = canvas.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!paused) {
+    life.update(dt * 10);
+    const d = life.debug();
+    document.getElementById('info').textContent = d.map((s) => `${s.id}:${s.mode}`).join(' · ');
+  }
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(frame);
+window.__demo = { ready: true, simulate, claimRelease, restart, get life() { return life; }, stats, pathLog };
+</script>
+</body>
+</html>
