@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Escritório 3D — Logística, Suprimentos & Planejamento Integrado</title>
+<style>
+  html,body{margin:0;height:100%;background:#e9eef3;color:#21303f;font-family:ui-sans-serif,system-ui,sans-serif;overflow:hidden}
+  #app{position:fixed;inset:0}
+  canvas{display:block}
+  .hud{position:fixed;top:12px;left:12px;z-index:5;background:rgba(255,255,255,.85);border:1px solid #c7d2dc;border-radius:12px;padding:9px 12px;backdrop-filter:blur(6px);max-width:min(74vw,330px)}
+  .hud h1{margin:0 0 2px;font-size:13px;font-weight:650}
+  .hud p{margin:0;font-size:11px;color:#5b6775;line-height:1.5}
+  .err{position:fixed;left:12px;bottom:84px;z-index:10;background:rgba(120,30,30,.92);color:#fff;border-radius:10px;padding:10px 12px;font-size:12px;max-width:80vw;display:none}
+  .bar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:6;display:flex;gap:8px;align-items:center;background:rgba(255,255,255,.94);border:1px solid #c7d2dc;border-radius:14px;padding:9px 11px;box-shadow:0 6px 20px rgba(20,40,60,.12);max-width:min(97vw,1020px);flex-wrap:wrap}
+  .bar select,.bar input{font-size:13px;border:1px solid #c0cbd6;border-radius:9px;padding:8px 10px;background:#fff;color:#21303f;font-family:inherit}
+  .bar input{flex:1;min-width:150px}
+  .bar button{font-size:13px;font-weight:600;border:0;border-radius:9px;padding:9px 14px;cursor:pointer;color:#fff}
+  #sendBtn{background:#2f6f8a}#sendBtn:hover{background:#28607a}
+  #meetBtn{background:#b8893a}#meetBtn:hover{background:#a37a31}
+  #sendBtn:disabled,#meetBtn:disabled{opacity:.5;cursor:not-allowed}
+  .status{position:fixed;left:50%;bottom:72px;transform:translateX(-50%);z-index:6;font-size:12.5px;color:#21303f;background:rgba(255,255,255,.9);border:1px solid #c7d2dc;border-radius:9px;padding:6px 12px;display:none}
+  .dlbtn{position:fixed;left:50%;bottom:108px;transform:translateX(-50%);z-index:7;background:#84BD00;color:#fff;border:0;border-radius:10px;padding:10px 18px;font-size:13px;font-weight:700;cursor:pointer;box-shadow:0 6px 18px rgba(80,120,0,.32)}
+  .dlbtn:hover{background:#73a600}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="err" id="err"></div>
+<div class="hud">
+  <h1>Logística, Suprimentos &amp; Planejamento Integrado</h1>
+  <p>Arraste para girar · scroll/pinça para zoom.</p>
+</div>
+<div class="status" id="status"></div>
+<button id="dlBtn" class="dlbtn" style="display:none">⬇ Baixar documento</button>
+<div class="bar">
+  <select id="agentSel" title="Agente / especialista"></select>
+  <select id="docSel" title="Tipo de documento"></select>
+  <select id="fmtSel" title="Formato do arquivo"></select>
+  <input id="taskTitle" placeholder="Descreva a solicitação..." />
+  <button id="sendBtn">Gerar e enviar ao Diretor</button>
+  <button id="meetBtn">Reunião (todos)</button>
+  <button id="cfgBtn" title="Configurar backend (URL do Worker)" style="background:#5f6b79">⚙</button>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const errBox=document.getElementById('err');
+function fail(m){ errBox.style.display='block'; errBox.textContent='Erro 3D: '+m; console.error(m); }
+addEventListener('error', e=>fail(e.message));
+
+const SKIN=[0xf2c9a2,0xe0ac7e,0xc68a5e,0x95603c];
+const PANTS=0x2c313a, OUTSOLE=0x14171c;
+const UP_Y=3.6; // altura do mezanino
+// paletas estilo "The Office": variedade de roupas/cabelos
+const HC={blk:0x241a14,brn:0x5a3a22,gry:0x8a8f98,bl:0xc9a24b,au:0x7a3b2a};
+const TOP={white:0xeef1f4,blue:0x8fbfe0,blue2:0x5b7fa6,salmon:0xd98f84,lav:0xb9a7d6,teal:0x5fae9e,must:0xd1a93f,grey:0xb9c0c8,green:0x6ea06a,wine:0x9c5361};
+const JK={char:0x33373f,navy:0x27314a,brown:0x5a4632,grey:0x5b6672};
+const TIE={red:0xb5343a,navy:0x27314a,grn:0x2d6a4f};
+function P(sk,hr,st,bd,top,jkt,tie,hs){return {sk,hr,st,bd:!!bd,top,jkt:jkt||0,tie:tie||0,hs:!!hs};}
+
+// 15 agentes + diretor — perfis variados
+const AGENTS=[
+  {id:"suprimentos",name:"Suprimentos",ps:P(SKIN[1],HC.brn,'short',1,TOP.blue,0,0,1)},
+  {id:"comprador",name:"Comprador",ps:P(SKIN[0],HC.brn,'short',0,TOP.white,JK.char,TIE.red,0)},
+  {id:"estoque",name:"Estoque",ps:P(SKIN[0],HC.bl,'pony',0,TOP.teal,0,0,0)},
+  {id:"planejamento",name:"Planejamento",ps:P(SKIN[2],HC.blk,'short',1,TOP.white,0,0,0)},
+  {id:"mrp",name:"MRP",ps:P(SKIN[1],HC.gry,'bald',0,TOP.grey,0,0,0)},
+  {id:"logistica",name:"Logística",ps:P(SKIN[3],HC.blk,'short',1,TOP.must,0,0,0)},
+  {id:"custos",name:"Custos",ps:P(SKIN[1],HC.au,'long',0,TOP.lav,0,0,0)},
+  {id:"financeiro",name:"Financeiro",ps:P(SKIN[2],HC.gry,'short',0,TOP.white,JK.navy,TIE.navy,0)},
+  {id:"contratos",name:"Contratos",ps:P(SKIN[0],HC.blk,'short',0,TOP.blue2,0,0,1)},
+  {id:"solda",name:"Solda",ps:P(SKIN[3],HC.blk,'short',1,TOP.salmon,0,0,0)},
+  {id:"qualidade",name:"Qualidade",ps:P(SKIN[0],HC.brn,'pony',0,TOP.wine,0,0,0)},
+  {id:"seguranca",name:"Segurança",ps:P(SKIN[2],HC.gry,'short',0,TOP.blue,0,0,0)},
+  {id:"editor",name:"Editor",ps:P(SKIN[1],HC.brn,'short',1,TOP.white,0,0,0)},
+  {id:"humanizer",name:"Humanizer",ps:P(SKIN[0],HC.blk,'long',0,TOP.must,0,0,0)},
+  {id:"dados",name:"Dados",ps:P(SKIN[2],HC.blk,'short',0,TOP.green,0,0,1)},
+];
+const DIRECTOR={id:"diretor",name:"Diretor",ps:P(SKIN[1],HC.gry,'short',0,TOP.white,JK.char,TIE.red,0)};
+
+let renderer, scene, camera, controls; const people=[]; const clock=new THREE.Clock();
+
+function mat(c,o={}){return new THREE.MeshStandardMaterial({color:c,roughness:o.r??0.82,metalness:o.m??0,emissive:o.e??0x000000,emissiveIntensity:o.ei??1});}
+function M(geo,material,x,y,z,o={}){const m=new THREE.Mesh(geo,material);m.position.set(x||0,y||0,z||0);if(o.rx||o.ry||o.rz)m.rotation.set(o.rx||0,o.ry||0,o.rz||0);if(o.cast)m.castShadow=true;if(o.rec)m.receiveShadow=true;return m;}
+
+function label(text,color){
+  const c=document.createElement('canvas'); c.width=256; c.height=64; const g=c.getContext('2d');
+  g.fillStyle=color||'#37506a'; roundRect(g,4,8,248,44,10); g.fill();
+  g.fillStyle='#fff'; g.font='bold 26px Verdana'; g.textAlign='center'; g.textBaseline='middle'; g.fillText(text,128,32);
+  const tex=new THREE.CanvasTexture(c); tex.anisotropy=4;
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,depthTest:false}));
+  sp.scale.set(1.5,0.375,1); return sp;
+}
+function roundRect(g,x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath();}
+function shade(hex,amt){let r=(hex>>16&255),g=(hex>>8&255),b=hex&255;r=Math.max(0,Math.min(255,Math.round(r+amt*255)));g=Math.max(0,Math.min(255,Math.round(g+amt*255)));b=Math.max(0,Math.min(255,Math.round(b+amt*255)));return (r<<16)|(g<<8)|b;}
+// cabelo por estilo, relativo à altura da cabeça hy
+function addHair(g,ps,hairM,hy){
+  const st=ps.st||'short';
+  if(st==='bald'){ g.add(M(new THREE.TorusGeometry(0.19,0.03,8,20),hairM,0,hy-0.05,0.0,{rx:Math.PI/2})); return; }
+  g.add(M(new THREE.SphereGeometry(0.225,20,16,0,Math.PI*2,0,Math.PI*0.56),hairM,0,hy+0.02,0.02));
+  if(st==='pony'){ g.add(M(new THREE.CapsuleGeometry(0.06,0.24,5,8),hairM,0,hy-0.14,-0.2,{rx:0.35})); }
+  if(st==='long'){ [-0.2,0.2].forEach(sx=>g.add(M(new THREE.BoxGeometry(0.1,0.36,0.16),hairM,sx,hy-0.17,-0.01,{cast:true}))); g.add(M(new THREE.SphereGeometry(0.235,20,16,0,Math.PI*2,0,Math.PI*0.64),hairM,0,hy+0.01,-0.02)); }
+}
+// cabeça completa (olhos, nariz, cabelo, barba, headset) na altura hy
+function buildHead(g,ps,hy){
+  const skin=mat(ps.sk,{r:0.75}), hairM=mat(ps.hr,{r:0.9});
+  g.add(M(new THREE.SphereGeometry(0.21,22,18),skin,0,hy,0.02,{cast:true}));
+  [-0.2,0.2].forEach(sx=>g.add(M(new THREE.SphereGeometry(0.05,8,8),skin,sx,hy-0.01,0.02)));
+  [-0.08,0.08].forEach(sx=>g.add(M(new THREE.SphereGeometry(0.028,10,10),mat(0x1a1a1f),sx,hy+0.01,0.19)));
+  g.add(M(new THREE.ConeGeometry(0.03,0.07,8),skin,0,hy-0.02,0.21,{rx:Math.PI/2}));
+  addHair(g,ps,hairM,hy);
+  if(ps.bd){ g.add(M(new THREE.SphereGeometry(0.215,18,14,0,Math.PI*2,Math.PI*0.58,Math.PI*0.34),hairM,0,hy,0.02)); g.add(M(new THREE.BoxGeometry(0.14,0.03,0.04),hairM,0,hy-0.05,0.2)); }
+  if(ps.hs){ g.add(M(new THREE.TorusGeometry(0.2,0.025,8,20,Math.PI),mat(0x2b2f38),0,hy+0.04,0.02,{rx:Math.PI/2})); g.add(M(new THREE.SphereGeometry(0.04,8,8),mat(0x2b2f38),0.19,hy-0.05,0.03)); g.add(M(new THREE.BoxGeometry(0.03,0.03,0.17),mat(0x2b2f38),0.13,hy-0.07,0.11,{ry:0.5})); }
+}
+// torso vestido (camisa/terno/gravata). cy=centro do tronco; lean=inclinação
+function dressTorso(g,ps,cy,lean){
+  const bodyCol=ps.jkt||ps.top;
+  const body=mat(bodyCol,{r:0.7});
+  g.add(M(new THREE.CapsuleGeometry(0.27,0.4,6,14),body,0,cy,-0.03,{cast:true,rx:lean||0}));
+  const topY=cy+0.28;
+  if(ps.jkt){ g.add(M(new THREE.CapsuleGeometry(0.1,0.06,4,8),mat(ps.top),0,topY,0.07)); [-1,1].forEach(s=>g.add(M(new THREE.BoxGeometry(0.1,0.3,0.05),body,0.1*s,cy+0.08,0.2,{rz:0.18*s}))); }
+  else g.add(M(new THREE.CapsuleGeometry(0.1,0.04,4,8),mat(shade(ps.top,-0.1)),0,topY,0.06));
+  if(ps.tie){ g.add(M(new THREE.BoxGeometry(0.06,0.3,0.03),mat(ps.tie),0,cy+0.08,0.23)); g.add(M(new THREE.BoxGeometry(0.09,0.08,0.03),mat(ps.tie),0,topY-0.04,0.23)); }
+  return body;
+}
+
+function init(){
+  renderer=new THREE.WebGLRenderer({antialias:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+  renderer.setSize(innerWidth,innerHeight);
+  renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+  renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.12;
+  app.appendChild(renderer.domElement);
+  scene=new THREE.Scene(); scene.background=new THREE.Color(0xdfe7ee);
+
+  const d=8.2, a=innerWidth/innerHeight;
+  camera=new THREE.OrthographicCamera(-d*a,d*a,d,-d,0.1,200);
+  camera.position.set(13,13,16);
+  controls=new OrbitControls(camera,renderer.domElement);
+  controls.target.set(0,2.2,1.2);
+  controls.enableDamping=true; controls.dampingFactor=0.08;
+  controls.maxPolarAngle=Math.PI/2.1; controls.minZoom=0.5; controls.maxZoom=3;
+  controls.update();
+
+  scene.add(new THREE.HemisphereLight(0xffffff,0x9aa2ac,1.2));
+  scene.add(new THREE.AmbientLight(0xffffff,0.32));
+  const sun=new THREE.DirectionalLight(0xfff3df,1.3);
+  sun.position.set(10,20,12); sun.castShadow=true; sun.shadow.mapSize.set(2048,2048);
+  const s=18; Object.assign(sun.shadow.camera,{left:-s,right:s,top:s,bottom:-s,near:1,far:70}); sun.shadow.bias=-0.0004;
+  scene.add(sun);
+  [[-5,5,6],[5,5,3],[0,8,-3]].forEach(p=>{const pl=new THREE.PointLight(0xfff0d6,0.45,34);pl.position.set(p[0],p[1],p[2]);scene.add(pl);});
+
+  buildShell();
+  buildGround();
+  buildMezzanine();
+  addEventListener('resize',onResize);
+  animate();
+}
+
+function buildShell(){
+  const GX=[-9.5,9.5], GZF=7.5, GZB=-7; // térreo
+  // piso térreo
+  scene.add(M(new THREE.BoxGeometry(19,0.4,14.8),mat(0x7f8a97,{r:0.96}),0,-0.2,0.25,{rec:true}));
+  const grid=new THREE.GridHelper(19,19,0x93a0ad,0x93a0ad); grid.position.set(0,0.01,0.25); grid.material.opacity=0.22; grid.material.transparent=true; scene.add(grid);
+  // paredes térreo (fundo -z, esquerda -x)
+  const wm=mat(0xe9eef3,{r:0.95});
+  scene.add(M(new THREE.BoxGeometry(19,3.6,0.3),wm,0,1.6,-7,{rec:true}));
+  scene.add(M(new THREE.BoxGeometry(0.3,3.6,14.8),wm,-9.5,1.6,0.25,{rec:true}));
+  // rodapé
+  const bb=mat(0xb3bcc6);
+  scene.add(M(new THREE.BoxGeometry(19,0.22,0.34),bb,0,0.11,-6.86));
+  // janelas térreo (parede esquerda)
+  const win=mat(0xbfe0f3,{e:0x6fa6cd,ei:0.3,r:0.3});
+  for(let z=-4;z<=5;z+=3) scene.add(M(new THREE.BoxGeometry(0.06,1.7,2.0),win,-9.33,1.9,z));
+
+  // laje do mezanino (fundo), y=UP_Y, cobre z[-7,-1.5]
+  const MZF=-1.5;
+  scene.add(M(new THREE.BoxGeometry(19,0.3,5.5),mat(0x8a94a0,{r:0.9}),0,UP_Y-0.15,(MZF-7)/2,{rec:true}));
+  // teto do mezanino + paredes de cima
+  scene.add(M(new THREE.BoxGeometry(19,3.2,0.3),wm,0,UP_Y+1.6,-7,{rec:true}));
+  scene.add(M(new THREE.BoxGeometry(0.3,3.2,5.5),wm,-9.5,UP_Y+1.6,(MZF-7)/2,{rec:true}));
+  // guarda-corpo do mezanino (frente, z=MZF)
+  const rail=mat(0x5f6b79);
+  scene.add(M(new THREE.BoxGeometry(19,0.12,0.12),rail,0,UP_Y+0.9,MZF));
+  for(let x=-9;x<=9;x+=1.5) scene.add(M(new THREE.BoxGeometry(0.07,0.9,0.07),rail,x,UP_Y+0.45,MZF));
+  // janelas mezanino (fundo)
+  for(let x=-6;x<=6;x+=3) scene.add(M(new THREE.BoxGeometry(2.2,1.7,0.06),win,x,UP_Y+1.8,-6.83));
+
+  // painéis de luz nos dois tetos
+  const lp=new THREE.MeshBasicMaterial({color:0xfffaf0});
+  for(let x=-5;x<=5;x+=3.3)for(let z=1;z<=6;z+=2.5) scene.add(M(new THREE.PlaneGeometry(1.8,0.9),lp,x,3.45,z,{rx:Math.PI/2}));
+  for(let x=-5;x<=5;x+=3.3) scene.add(M(new THREE.PlaneGeometry(1.8,0.9),lp,x,UP_Y+3.05,-4.2,{rx:Math.PI/2}));
+
+  // escada (direita) subindo em -z de (z=0.6,y=0) até (z=-1.6,y=UP_Y)
+  buildStairs(7.6);
+  // copa / break (com alguém descansando)
+  coffeeStation(-3.4,0.1); cooler(-2.1,0.1); stool(-3.9,0.95); stool(-2.9,0.95); lounge(-4.7,0.7,0.25);
+  const relax=seatedPerson(P(SKIN[3],HC.blk,'short',1,TOP.green)); relax.position.set(-4.7,0.0,0.7); relax.rotation.y=0.25; scene.add(relax);
+  // serviços centrais (centro, junto à borda do mezanino)
+  centralCounter(0.8,-0.7);
+  // floreiras na mureta do mezanino
+  for(const px of [-7.2,-4.4,-1.6]) planterBox(px,-1.35,UP_Y,2.2);
+  // plantas / lixeira
+  plant(8.7,6.7); plant(-8.7,6.6); plant(6.4,-0.2); bin(-8.7,-0.2);
+}
+
+function buildStairs(cx){
+  const n=9, rise=UP_Y/n, z0=0.8, z1=-1.7, dz=(z1-z0)/n;
+  const sm=mat(0x9aa3af,{r:0.85});
+  for(let i=0;i<n;i++){
+    const y=rise*(i+0.5), z=z0+dz*(i+0.5);
+    scene.add(M(new THREE.BoxGeometry(2.2,rise,Math.abs(dz)+0.18),sm,cx,y-rise/2+0.0,z,{cast:true,rec:true}));
+  }
+  // corrimão
+  const rm=mat(0x5f6b79);
+  scene.add(M(new THREE.BoxGeometry(0.08,0.08,3.4),rm,cx-1.0,UP_Y*0.55,(z0+z1)/2,{rx:Math.atan2(UP_Y,z0-z1)}));
+}
+
+function plant(x,z,y){
+  const g=new THREE.Group();
+  g.add(M(new THREE.CylinderGeometry(0.33,0.27,0.6,12),mat(0xb1683f),0,0.3,0,{cast:true}));
+  for(let i=0;i<4;i++){const l=M(new THREE.IcosahedronGeometry(0.42,0),mat(0x3f8f5a,{r:0.85}),(Math.random()-.5)*.35,0.9+i*0.26,(Math.random()-.5)*.35,{cast:true}); l.scale.setScalar(0.75+Math.random()*0.4); g.add(l);}
+  g.position.set(x,y||0,z); scene.add(g);
+}
+function cooler(x,z,y){const g=new THREE.Group();g.add(M(new THREE.BoxGeometry(0.5,1.0,0.5),mat(0xeef2f6),0,0.5,0,{cast:true}));g.add(M(new THREE.CylinderGeometry(0.22,0.22,0.5,12),mat(0x6fc3e8,{e:0x225577,ei:0.25,r:0.3}),0,1.2,0));g.position.set(x,y||0,z);scene.add(g);}
+function bin(x,z,y){const g=new THREE.Group();g.add(M(new THREE.CylinderGeometry(0.2,0.16,0.55,12),mat(0x5b6675),0,0.27,0,{cast:true}));g.position.set(x,y||0,z);scene.add(g);}
+// floreira comprida (mureta do mezanino)
+function planterBox(x,z,y,len){const g=new THREE.Group();g.add(M(new THREE.BoxGeometry(len,0.42,0.5),mat(0x8a5a38,{r:0.8}),0,0.21,0,{cast:true}));g.add(M(new THREE.BoxGeometry(len-0.1,0.1,0.4),mat(0x4a3324),0,0.42,0));for(let i=0;i<Math.floor(len/0.5);i++){const lx=-len/2+0.35+i*0.5;const h=0.4+Math.random()*0.5;g.add(M(new THREE.ConeGeometry(0.2,h,6),mat(0x3f8f5a,{r:0.85}),lx,0.42+h/2,(Math.random()-.5)*0.15,{cast:true}));}g.position.set(x,y||0,z);scene.add(g);}
+// balcão/copa com cafeteira
+function coffeeStation(x,z,y){const g=new THREE.Group();g.add(M(new THREE.BoxGeometry(1.4,0.9,0.6),mat(0xdfe4ea,{r:0.6}),0,0.45,0,{cast:true}));g.add(M(new THREE.BoxGeometry(1.4,0.06,0.62),mat(0x9099a3),0,0.93,0));g.add(M(new THREE.BoxGeometry(0.34,0.4,0.3),mat(0x2b2f38),-0.4,1.16,0,{cast:true}));g.add(M(new THREE.BoxGeometry(0.3,0.05,0.26),mat(0x17191e),-0.4,0.96,0));g.add(M(new THREE.CylinderGeometry(0.12,0.1,0.26,10),mat(0x3a424e),0.3,1.09,0.05));g.position.set(x,y||0,z);scene.add(g);}
+function lounge(x,z,y,ry){const g=new THREE.Group();const m=mat(0xcbb89a,{r:0.9});g.add(M(new THREE.BoxGeometry(0.8,0.16,0.8),m,0,0.42,0,{cast:true}));g.add(M(new THREE.BoxGeometry(0.8,0.6,0.16),m,0,0.7,-0.32,{cast:true}));[-0.42,0.42].forEach(sx=>g.add(M(new THREE.BoxGeometry(0.14,0.4,0.8),m,sx,0.55,0,{cast:true})));g.position.set(x,y||0,z);g.rotation.y=ry||0;scene.add(g);}
+function stool(x,z,y){const g=new THREE.Group();g.add(M(new THREE.CylinderGeometry(0.2,0.2,0.1,12),mat(0x3a424e),0,0.56,0,{cast:true}));for(let i=0;i<3;i++){const a=i/3*Math.PI*2;g.add(M(new THREE.CylinderGeometry(0.03,0.03,0.56,6),mat(0x6b7682),Math.sin(a)*0.14,0.28,Math.cos(a)*0.14,{rx:0.08}));}g.position.set(x,y||0,z);scene.add(g);}
+// balcão de serviços centrais com impressora
+function centralCounter(x,z,y){const g=new THREE.Group();g.add(M(new THREE.BoxGeometry(3.2,0.95,0.75),mat(0x3a424e,{r:0.6}),0,0.475,0,{cast:true,rec:true}));g.add(M(new THREE.BoxGeometry(3.3,0.07,0.85),mat(0xc3ccd6),0,0.98,0));g.add(M(new THREE.BoxGeometry(0.9,0.55,0.6),mat(0xe9edf1),0.9,1.28,0,{cast:true}));g.add(M(new THREE.BoxGeometry(0.8,0.08,0.5),mat(0x2b2f38),0.9,1.0,0.12));const lb=label("SERVIÇOS CENTRAIS","#4a5663");lb.position.set(0,2.1,0);lb.scale.set(2.0,0.4,1);g.add(lb);g.position.set(x,y||0,z);scene.add(g);}
+function credenza(x,z,y){const g=new THREE.Group();g.add(M(new THREE.BoxGeometry(2.4,0.9,0.5),mat(0x6b4a30,{r:0.6}),0,0.45,0,{cast:true}));g.add(M(new THREE.BoxGeometry(2.42,0.06,0.54),mat(0x7a5436),0,0.9,0));for(let i=-1;i<2;i++)g.add(M(new THREE.BoxGeometry(0.7,0.7,0.04),mat(0x5a3e28),i*0.78,0.47,0.27));g.position.set(x,y||0,z);scene.add(g);}
+// sala de reunião de vidro (fechada)
+function glassRoom(x,z,y){const g=new THREE.Group();const glass=new THREE.MeshStandardMaterial({color:0xcfe6f2,transparent:true,opacity:0.16,roughness:0.08,metalness:0.1});const frame=mat(0x9aa6b2,{r:0.5});const W=4.4,D=4.2,H=2.4;
+  // 4 paredes de vidro (com vão de porta na frente)
+  g.add(M(new THREE.BoxGeometry(W,H,0.05),glass,0,H/2,-D/2)); // fundo
+  g.add(M(new THREE.BoxGeometry(0.05,H,D),glass,-W/2,H/2,0)); // esquerda
+  g.add(M(new THREE.BoxGeometry(0.05,H,D),glass,W/2,H/2,0));  // direita
+  g.add(M(new THREE.BoxGeometry(W*0.32,H,0.05),glass,-W*0.34,H/2,D/2)); // frente esq
+  g.add(M(new THREE.BoxGeometry(W*0.32,H,0.05),glass,W*0.34,H/2,D/2));  // frente dir (vão no meio = porta)
+  // moldura superior
+  [[0,-D/2],[0,D/2]].forEach(p=>g.add(M(new THREE.BoxGeometry(W,0.08,0.08),frame,p[0],H,p[1])));
+  [[-W/2,0],[W/2,0]].forEach(p=>g.add(M(new THREE.BoxGeometry(0.08,0.08,D),frame,p[0],H,p[1])));
+  // mesa + cadeiras dentro
+  g.add(M(new THREE.CylinderGeometry(0.95,0.95,0.1,24),mat(0xeef1f5,{r:0.5}),0,0.74,0,{cast:true,rec:true}));
+  g.add(M(new THREE.CylinderGeometry(0.12,0.28,0.72,14),mat(0x3a424e),0,0.37,0));
+  const gr=[P(SKIN[1],HC.gry,'short',0,TOP.white,JK.navy,TIE.navy),P(SKIN[0],HC.au,'long',0,TOP.salmon),P(SKIN[2],HC.blk,'short',1,TOP.blue),P(SKIN[0],HC.brn,'pony',0,TOP.teal),P(SKIN[3],HC.blk,'bald',0,TOP.grey)];
+  for(let i=0;i<5;i++){const a=i/5*Math.PI*2;const c=officeChair();c.position.set(Math.sin(a)*1.35,0,Math.cos(a)*1.35);c.rotation.y=-a;g.add(c);
+    const gp=seatedPerson(gr[i]);gp.position.set(Math.sin(a)*1.12,0,Math.cos(a)*1.12);gp.rotation.y=a+Math.PI;g.add(gp);}
+  const lb=label("SALA DE REUNIÃO","#2d6a7a");lb.position.set(0,3.0,0);lb.scale.set(2.1,0.42,1);g.add(lb);
+  g.position.set(x,y||0,z);scene.add(g);}
+
+function officeChair(){
+  const g=new THREE.Group(); const m=mat(0x2b313b,{r:0.6});
+  g.add(M(new THREE.BoxGeometry(0.52,0.1,0.52),m,0,0.47,0,{cast:true}));
+  g.add(M(new THREE.BoxGeometry(0.52,0.62,0.1),m,0,0.8,-0.23,{cast:true}));
+  g.add(M(new THREE.CylinderGeometry(0.05,0.05,0.4,8),mat(0x15181d),0,0.25,0));
+  for(let i=0;i<5;i++){const a=i/5*Math.PI*2;g.add(M(new THREE.BoxGeometry(0.06,0.05,0.3),mat(0x15181d),Math.sin(a)*0.19,0.06,Math.cos(a)*0.19,{ry:a}));}
+  return g;
+}
+
+function seatedPerson(ps){
+  const g=new THREE.Group();
+  const pants=mat(PANTS), skin=mat(ps.sk,{r:0.75});
+  g.add(M(new THREE.BoxGeometry(0.46,0.17,0.52),pants,0,0.52,0.12,{cast:true}));
+  [-0.13,0.13].forEach(sx=>{g.add(M(new THREE.BoxGeometry(0.16,0.46,0.17),pants,sx,0.25,0.35,{cast:true}));g.add(M(new THREE.BoxGeometry(0.18,0.1,0.3),mat(OUTSOLE),sx,0.05,0.47));});
+  const body=dressTorso(g,ps,0.92,0.12);
+  g.add(M(new THREE.CylinderGeometry(0.08,0.09,0.12,10),skin,0,1.28,0.02));
+  buildHead(g,ps,1.46);
+  [-1,1].forEach(sgn=>{g.add(M(new THREE.CapsuleGeometry(0.08,0.44,5,10),body,0.25*sgn,0.8,0.28,{cast:true,rx:1.28}));g.add(M(new THREE.SphereGeometry(0.075,10,8),skin,0.22*sgn,0.82,0.54));});
+  return g;
+}
+// pessoa sentada em cadeira comum, voltada +z (para popular reunião/copa)
+function sittingGuest(ps){ const g=seatedPerson(ps); return g; }
+// objetos de mesa (pilha de papel, telefone, caneca) — vibe The Office
+function deskProps(ws,i){
+  if(i%2===0){ ws.add(M(new THREE.BoxGeometry(0.26,0.14,0.34),mat(0xf4f1e6),0.52,0.86,0.02)); ws.add(M(new THREE.BoxGeometry(0.24,0.04,0.32),mat(0xe6dcc4),0.52,0.95,0.02)); }
+  if(i%3===0){ ws.add(M(new THREE.BoxGeometry(0.22,0.18,0.3),mat(shade(0x9c5361,(i%2)*0.1)),-0.55,0.88,-0.02)); }
+  ws.add(M(new THREE.BoxGeometry(0.17,0.05,0.22),mat(0x20262e),-0.5,0.82,0.12)); // telefone base
+  ws.add(M(new THREE.BoxGeometry(0.17,0.06,0.04),mat(0x20262e),-0.5,0.9,0.02)); // fone
+  if(i%4===1) ws.add(M(new THREE.CylinderGeometry(0.05,0.045,0.08,10),mat(0xffffff),0.2,0.82,0.14)); // caneca
+}
+
+function workstation(x,z,ps,name,floorY,idx){
+  const ws=new THREE.Group();
+  ws.add(M(new THREE.BoxGeometry(1.6,0.08,1.0),mat(0xf0f3f6,{r:0.5}),0,0.74,0,{cast:true,rec:true}));
+  const legM=mat(0x3a424e);
+  [[-0.73,-0.42],[0.73,-0.42],[-0.73,0.42],[0.73,0.42]].forEach(q=>ws.add(M(new THREE.BoxGeometry(0.07,0.74,0.07),legM,q[0],0.37,q[1],{cast:true})));
+  ws.add(M(new THREE.BoxGeometry(1.6,0.32,0.06),mat(0x5f6b79,{r:0.9}),0,0.94,0.5,{cast:true}));
+  ws.add(M(new THREE.BoxGeometry(0.05,0.18,0.05),legM,0,0.9,0.4));
+  ws.add(M(new THREE.BoxGeometry(0.6,0.38,0.05),mat(0x11151b,{r:0.4}),0,1.11,0.4,{cast:true}));
+  ws.add(M(new THREE.PlaneGeometry(0.5,0.3),new THREE.MeshBasicMaterial({color:0x35c988}),0,1.11,0.372,{ry:Math.PI}));
+  ws.add(M(new THREE.BoxGeometry(0.44,0.03,0.17),mat(0x20262e),0,0.79,0.04));
+  deskProps(ws,idx||0);
+  const chair=officeChair(); chair.position.set(0,0,-0.5); ws.add(chair);
+  const person=seatedPerson(ps); person.position.set(0,0,-0.24); ws.add(person);
+  const lb=label(name); lb.position.set(0,2.15,0); ws.add(lb);
+  ws.position.set(x,floorY||0,z); ws.rotation.y=Math.PI; scene.add(ws);
+  return {ws,person,seat:[x,floorY||0,z]};
+}
+
+function buildGround(){
+  // mesas em "ilhas" (pods), como na referência
+  const POS=[
+    [-7.4,2.0],[-5.8,2.0],[-7.4,3.7],[-5.8,3.7],   // ilha 1 (esquerda)
+    [-1.8,4.3],[-0.2,4.3],[-1.8,6.0],[-0.2,6.0],   // ilha 2 (centro)
+    [3.6,2.0],[5.2,2.0],[3.6,3.7],[5.2,3.7],       // ilha 3 (direita)
+    [-8.2,6.0],[6.9,5.8],[2.0,6.6]                 // avulsas
+  ];
+  AGENTS.forEach((a,i)=>{ const q=POS[i]; a.node=workstation(q[0],q[1],a.ps,a.name,0,i); });
+}
+
+function buildMezzanine(){
+  const fy=UP_Y;
+  // quadros + relógio na parede do fundo (vibe escritório)
+  const zwall=-6.82;
+  [[-5.4,0x8a5a38],[-3.6,0x44607a],[-2.0,0x7a5436]].forEach(([fx,fc])=>{scene.add(M(new THREE.BoxGeometry(0.9,0.7,0.05),mat(fc),fx,fy+1.9,zwall,{cast:true}));scene.add(M(new THREE.BoxGeometry(0.76,0.56,0.02),mat(0xd9e2ea),fx,fy+1.9,zwall+0.03));});
+  scene.add(M(new THREE.CylinderGeometry(0.3,0.3,0.05,20),mat(0xf4f4f0),-0.2,fy+2.0,zwall,{rx:Math.PI/2}));
+  scene.add(M(new THREE.BoxGeometry(0.02,0.18,0.02),mat(0x20262e),-0.2,fy+2.07,zwall+0.04));
+  scene.add(M(new THREE.BoxGeometry(0.14,0.02,0.02),mat(0x20262e),-0.15,fy+2.0,zwall+0.04));
+  // --- sala do Diretor (esquerda do mezanino) ---
+  const dx=-4.2, dz=-4.6;
+  const ws=new THREE.Group();
+  ws.add(M(new THREE.BoxGeometry(2.2,0.1,1.1),mat(0x7a5436,{r:0.5}),0,0.76,0,{cast:true,rec:true}));
+  ws.add(M(new THREE.BoxGeometry(2.1,0.6,0.08),mat(0x6b4a30),0,0.4,0.5,{cast:true}));
+  ws.add(M(new THREE.BoxGeometry(0.7,0.42,0.05),mat(0x11151b),0,1.12,-0.3,{cast:true}));
+  ws.add(M(new THREE.PlaneGeometry(0.6,0.34),new THREE.MeshBasicMaterial({color:0x35c988}),0,1.12,-0.272));
+  const chair=officeChair(); chair.scale.setScalar(1.1); chair.position.set(0,0,0.55); ws.add(chair);
+  const dir=seatedPerson(DIRECTOR.ps); dir.position.set(0,0,0.3); dir.rotation.y=Math.PI; ws.add(dir);
+  const lb=label("DIRETOR","#b8893a"); lb.position.set(0,2.25,0); lb.scale.set(1.7,0.42,1); ws.add(lb);
+  ws.position.set(dx,fy,dz); scene.add(ws);
+  DIRECTOR.node={ws,person:dir,seat:[dx,fy,dz]};
+  credenza(dx,dz-1.0,fy); // armário atrás
+  // assistente em pé ao lado do Diretor
+  const asst=makeWalker(P(SKIN[0],HC.brn,'long',0,TOP.wine,0,0,0)); asst.g.position.set(dx+1.7,fy,dz+0.4); asst.g.rotation.y=-0.6; scene.add(asst.g);
+  plant(-8.6,-3.0,fy);
+
+  // --- mesa de reunião aberta (centro) = ponto de encontro "todos" ---
+  const rt=new THREE.Group();
+  rt.add(M(new THREE.CylinderGeometry(1.15,1.15,0.1,28),mat(0xeef1f5,{r:0.5}),0,0.74,0,{cast:true,rec:true}));
+  rt.add(M(new THREE.CylinderGeometry(0.14,0.3,0.72,14),mat(0x3a424e),0,0.37,0));
+  const rtGuests=[P(SKIN[2],HC.blk,'short',1,TOP.blue),P(SKIN[0],HC.bl,'pony',0,TOP.teal)];
+  for(let i=0;i<4;i++){const a=i/4*Math.PI*2;const c=officeChair();c.position.set(Math.sin(a)*1.55,0,Math.cos(a)*1.55);c.rotation.y=-a;rt.add(c);
+    if(i<2){const gp=seatedPerson(rtGuests[i]);gp.position.set(Math.sin(a)*1.3,0,Math.cos(a)*1.3);gp.rotation.y=a+Math.PI;rt.add(gp);}}
+  rt.position.set(0.6,fy,-4.0); scene.add(rt);
+  window.MEETING=[0.6,fy,-4.0];
+
+  // --- sala de reunião de vidro fechada (direita), com reunião acontecendo ---
+  glassRoom(5.6,-4.3,fy);
+}
+
+// ===== motor de caminhada / fluxo de aval =====
+const walkers=[]; const busy={};
+function makeWalker(ps){
+  const g=new THREE.Group();
+  const bodyCol=ps.jkt||ps.top; const body=mat(bodyCol,{r:0.7}),pants=mat(PANTS),skin=mat(ps.sk,{r:0.75});
+  const mkLeg=(sx)=>{const lg=new THREE.Group();lg.position.set(sx,0.92,0);lg.add(M(new THREE.CapsuleGeometry(0.1,0.5,4,8),pants,0,-0.3,0,{cast:true}));lg.add(M(new THREE.BoxGeometry(0.17,0.1,0.3),mat(OUTSOLE),0,-0.62,0.06));g.add(lg);return lg;};
+  const legL=mkLeg(-0.12),legR=mkLeg(0.12);
+  g.add(M(new THREE.CapsuleGeometry(0.25,0.46,6,12),body,0,1.28,0,{cast:true}));
+  if(ps.jkt) g.add(M(new THREE.CapsuleGeometry(0.1,0.06,4,8),mat(ps.top),0,1.6,0.04)); else g.add(M(new THREE.CapsuleGeometry(0.1,0.04,4,8),mat(shade(ps.top,-0.1)),0,1.6,0.03));
+  if(ps.tie) g.add(M(new THREE.BoxGeometry(0.06,0.34,0.03),mat(ps.tie),0,1.42,0.2));
+  const mkArm=(sx)=>{const ar=new THREE.Group();ar.position.set(sx,1.55,0);ar.add(M(new THREE.CapsuleGeometry(0.075,0.44,4,8),body,0,-0.24,0,{cast:true}));ar.add(M(new THREE.SphereGeometry(0.07,8,6),skin,0,-0.5,0));g.add(ar);return ar;};
+  const armL=mkArm(-0.3),armR=mkArm(0.3);
+  g.add(M(new THREE.CylinderGeometry(0.08,0.09,0.1,10),skin,0,1.68,0));
+  buildHead(g,ps,1.86);
+  return {g,legs:[legL,legR],arms:[armL,armR]};
+}
+function startWalk(wk,pts,onArrive){const s={wk,pts,idx:0,speed:4.6,phase:0,onArrive,arrived:false,remove:false};walkers.push(s);return s;}
+function updateWalkers(dt){
+  for(const s of walkers){
+    if(s.remove) continue;
+    const g=s.wk.g;
+    if(s.idx>=s.pts.length-1){ if(!s.arrived){s.arrived=true;s.wk.legs.forEach(l=>l.rotation.x=0);s.wk.arms.forEach(a=>a.rotation.x=0);s.onArrive&&s.onArrive();} continue; }
+    const tgt=s.pts[s.idx+1]; const dx=tgt[0]-g.position.x,dy=tgt[1]-g.position.y,dz=tgt[2]-g.position.z;
+    const dist=Math.hypot(dx,dy,dz)||1e-6; const step=s.speed*dt;
+    if(Math.hypot(dx,dz)>0.02) g.rotation.y=Math.atan2(dx,dz);
+    if(dist<=step){g.position.set(tgt[0],tgt[1],tgt[2]);s.idx++;}
+    else{g.position.set(g.position.x+dx/dist*step,g.position.y+dy/dist*step,g.position.z+dz/dist*step);}
+    s.phase+=dt*11; const sw=Math.sin(s.phase)*0.5;
+    s.wk.legs[0].rotation.x=sw;s.wk.legs[1].rotation.x=-sw;
+    s.wk.arms[0].rotation.x=-sw*0.7;s.wk.arms[1].rotation.x=sw*0.7;
+  }
+  for(let i=walkers.length-1;i>=0;i--) if(walkers[i].remove) walkers.splice(i,1);
+}
+const DIR_FRONT=[-4.2,UP_Y,-3.4];
+function stairUp(seat){return [[seat[0],0,seat[2]+0.95],[7.6,0,seat[2]+0.95],[7.6,0,1.0],[7.6,1.8,-0.45],[7.6,UP_Y,-1.95],[4.6,UP_Y,-2.7]];}
+function pathToDirector(seat){return [...stairUp(seat),DIR_FRONT];}
+function setStatus(t){const el=document.getElementById('status');if(!el)return;if(t){el.style.display='block';el.textContent=t;}else el.style.display='none';}
+function avalBubble(pos){const sp=label("✓ APROVADO","#2f8f5f");sp.scale.set(1.3,0.33,1);sp.position.set(pos[0],pos[1]+2.45,pos[2]);scene.add(sp);setTimeout(()=>scene.remove(sp),1700);}
+
+function deliver(id,cb){
+  if(busy[id]){return;} busy[id]=true;
+  const a=AGENTS.find(x=>x.id===id); if(!a){busy[id]=false;return;}
+  a.node.person.visible=false;
+  const wk=makeWalker(a.ps); wk.g.position.set(a.node.seat[0],0,a.node.seat[2]+0.95); scene.add(wk.g);
+  const go=pathToDirector(a.node.seat);
+  const s1=startWalk(wk,go,()=>{
+    setStatus(a.name+" entregou a solicitação — Diretor avaliando…");
+    avalBubble(DIRECTOR.node.seat);
+    setTimeout(()=>{
+      setStatus("Diretor deu o aval ✓ — "+a.name+" voltando à mesa.");
+      const back=go.slice().reverse(); back[back.length-1]=[a.node.seat[0],0,a.node.seat[2]+0.95];
+      s1.remove=true;
+      startWalk(wk,back,()=>{ scene.remove(wk.g); a.node.person.visible=true; busy[id]=false; if(cb){cb();}else{setTimeout(()=>setStatus(null),900);} });
+    },1500);
+  });
+}
+
+function meetingAll(){
+  if(window.__meeting) return; window.__meeting=true;
+  const sb=document.getElementById('sendBtn'),mb=document.getElementById('meetBtn'); if(sb)sb.disabled=true; if(mb)mb.disabled=true;
+  setStatus("Reunião convocada — todos subindo à sala de reunião…");
+  const M0=window.MEETING; const ring=AGENTS.map((a,i)=>{const ang=i/AGENTS.length*Math.PI*2;return [M0[0]+Math.sin(ang)*2.0,UP_Y,M0[2]+Math.cos(ang)*2.0];});
+  const states=[]; let arrived=0, started=0;
+  AGENTS.forEach((a,i)=>setTimeout(()=>{
+    if(busy[a.id]){return;} busy[a.id]=true; a.node.person.visible=false; started++;
+    const wk=makeWalker(a.ps); wk.g.position.set(a.node.seat[0],0,a.node.seat[2]+0.95); scene.add(wk.g);
+    const go=[...stairUp(a.node.seat),[(M0[0]+4.6)/2,UP_Y,-2.7],ring[i]];
+    const st=startWalk(wk,go,()=>{ arrived++; if(arrived>=started && started>=AGENTS.length) holdThenReturn(); });
+    states.push({a,wk,go,st});
+  }, i*170));
+  function holdThenReturn(){
+    setStatus("Reunião em andamento — tarefa complexa tratada por todos.");
+    setTimeout(()=>{
+      setStatus("Reunião encerrada — todos voltando às mesas.");
+      states.forEach(({a,wk,go,st})=>{ const back=go.slice().reverse(); back[back.length-1]=[a.node.seat[0],0,a.node.seat[2]+0.95]; st.remove=true; startWalk(wk,back,()=>{ scene.remove(wk.g); a.node.person.visible=true; busy[a.id]=false; }); });
+      setTimeout(()=>{ window.__meeting=false; if(sb)sb.disabled=false; if(mb)mb.disabled=false; setStatus(null); },5200);
+    },2600);
+  }
+}
+
+// ===== geração de documentos (IA via backend -> arquivo) =====
+// Nesta versão (GitHub Pages), a IA é chamada através do SEU backend (Cloudflare Worker),
+// que guarda a chave de API da Anthropic. Configure a URL do Worker pelo botão ⚙.
+let BACKEND_URL = localStorage.getItem('predio_backend') || '';
+function setBackend(){
+  const v=prompt('Cole a URL do seu backend (Cloudflare Worker), ex.: https://predio-ia.SEU-SUBDOMINIO.workers.dev', BACKEND_URL||'');
+  if(v!==null){ BACKEND_URL=v.trim(); localStorage.setItem('predio_backend',BACKEND_URL); setStatus(BACKEND_URL?'Backend configurado ✓':'Backend removido.'); }
+}
+async function callAI(promptText){
+  if(!BACKEND_URL) throw {message:'Configure o backend no botão ⚙ (URL do seu Worker).'};
+  const res=await fetch(BACKEND_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:promptText})});
+  if(!res.ok){ let t=''; try{t=(await res.json()).error||'';}catch(e){} throw {message:'backend '+res.status+(t?': '+t:'')}; }
+  const data=await res.json();
+  if(data.error) throw {message:data.error};
+  return data.text||'';
+}
+// download direto pelo navegador (não depende do ambiente de artefato)
+function browserSave(filename,data){
+  const blob=(data instanceof Blob)?data:new Blob([data],{type:'application/octet-stream'});
+  const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=filename;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),2500);
+}
+// adaptadores com a mesma interface usada no restante do código
+const SAMPLE = async (promptText)=>({ text: await callAI(promptText) });
+const DL = { save: ({filename,data})=>{ browserSave(filename,data); } };
+
+const DOCTYPES=[
+  {id:'nova',name:'Nova Solicitação'},
+  {id:'etc',name:'ETC — Especificação Técnica de Compra'},
+  {id:'viab',name:'Análise de Viabilidade (técnica/econômica)'},
+  {id:'fin',name:'Análise Financeira'},
+  {id:'inov',name:'Relatório de Projeto de Inovação'},
+  {id:'hist',name:'Histograma de Recursos'},
+  {id:'rel',name:'Relatório (livre)'},
+];
+const FORMATS=[
+  {id:'word',name:'Word (.doc)'},
+  {id:'pdf',name:'PDF (imprimir)'},
+  {id:'xlsx',name:'Excel (.xlsx)'},
+  {id:'pptx',name:'PowerPoint (.pptx)'},
+  {id:'html',name:'HTML'},
+];
+const DOC_STRUCT={
+  nova:"uma Solicitação de Trabalho (nova solicitação) com: 1. Identificação (solicitante, área, data) — deixe como [a preencher]; 2. Objeto da solicitação; 3. Descrição detalhada; 4. Justificativa / necessidade; 5. Prazo desejado; 6. Prioridade; 7. Informações complementares.",
+  etc:"uma Especificação Técnica de Compra (ETC) com seções: 1. Objeto; 2. Escopo de fornecimento; 3. Especificações técnicas; 4. Normas e referências aplicáveis; 5. Condições de fornecimento; 6. Critérios de aceitação e inspeção; 7. Documentação exigida; 8. Prazo e logística; 9. Observações.",
+  viab:"uma Análise de Viabilidade com: 1. Contexto e objetivo; 2. Alternativas avaliadas; 3. Premissas; 4. Análise técnica; 5. Análise econômica (CAPEX, OPEX, payback, VPL/TIR); 6. Riscos; 7. Recomendação.",
+  fin:"uma Análise Financeira com: 1. Objeto; 2. Premissas; 3. Fluxo de caixa projetado (tabela em markdown); 4. Indicadores (VPL, TIR, payback); 5. Análise de sensibilidade; 6. Conclusão.",
+  inov:"um Relatório de Projeto de Inovação com: 1. Objetivo; 2. Escopo; 3. Status e marcos; 4. Resultados e métricas; 5. Riscos e bloqueios; 6. Próximos passos.",
+  hist:"um Histograma de Recursos: uma tabela em markdown de recursos (linhas) por período (colunas) com totais, seguida de um breve texto de leitura.",
+  rel:"um relatório estruturado conforme a solicitação, com título, sumário executivo, seções de desenvolvimento e conclusão.",
+};
+// contexto e perfis configurados do projeto "Logística, Suprimentos e Planejamento Integrado"
+const PROJECT_CONTEXT='Você integra a equipe "Logística, Suprimentos e Planejamento Integrado" (contexto industrial siderúrgico, Usiminas Mecânica), que opera o diligenciamento de compras (RMS, RC, PC, PEP, GAD) com apoio de SAP (MM, FI, CO, PM, Ariba) e Power BI. Todo trabalho passa pela avaliação do Diretor antes de ser considerado final.';
+const AGENT_PROFILE={
+  diretor:'Diretor de Suprimentos/Logística, com metodologia das maiores empresas do setor (Ford, Fiat, WEG, Vale, Usiminas, Ternium): visão estratégica, governança, decisão baseada em dados e postura firme e direta.',
+  suprimentos:'Especialista Sênior em Suprimentos e Supply Chain: diligenciamento (RMS/RC/PC/PEP), SAP MM/Ariba, e análises de estoque, giro/cobertura, ruptura, OTIF, lead time, frete, malha logística e curva ABC/Kraljic; quando couber, estruture a saída em Diagnóstico, Matriz de Riscos e Plano de Ação.',
+  comprador:'Comprador/Procurement: cotação, equalização técnica e comercial, negociação baseada em dados e análise de aquisição em SAP Ariba/MM.',
+  estoque:'Analista de Estoque/Materiais: cadastro e controle de materiais, curva ABC, giro e cobertura, ruptura e inventário em SAP MM.',
+  planejamento:'Engenheiro de Planejamento Sênior: Primavera P6/MS Project, Curva S, EAP/WBS, Análise de Valor Agregado (SPI/CPI/IDP), sequenciamento de montagem eletromecânica e SAP PM.',
+  mrp:'Planejador de Materiais (MRP): cálculo de necessidades, ponto de pedido, lead time e cobertura em SAP MM/PP.',
+  logistica:'Especialista em Logística: malha logística, modais e frete, armazenagem, distribuição e OTIF.',
+  custos:'Engenheiro de Custos/Orçamentista Sênior: SINAPI/SBC/CUB/TCPO, BDI (Acórdão TCU 2622/2013), CAPEX industrial (classes AACE), should-cost, EVM e SAP CO-PC; apresente composições e quantitativos quando aplicável.',
+  financeiro:'Analista Financeiro Sênior/FP&A: DRE, fluxo de caixa, budget vs actual, SAP FI e análise tributária.',
+  contratos:'Analista de Contratos: elaboração e análise de cláusulas, medição, aditivos, SLA e garantias.',
+  solda:'Especialista em Processos de Solda: ETC, relatórios técnicos e viabilidade, com normas (Petrobras, ABNT, NRs, ISO/AWS/ASME) e ensaios (líquido penetrante, raio X, estanqueidade); referências ESAB, Lincoln Electric, Böhler.',
+  qualidade:'Analista de Qualidade: planos de inspeção e ensaios, tratamento de não-conformidades e ISO 9001.',
+  seguranca:'Engenheiro/Analista de Segurança do Trabalho: NRs, análise de risco (APR), PGR e permissões de trabalho, como pré-requisito não negociável.',
+  editor:'Editor e revisor meticuloso: correção gramatical, clareza e fluidez mantendo a voz do autor; em revisões, entregue primeiro o texto revisado e depois a seção "Principais Alterações".',
+  humanizer:'Especialista em humanização de textos em PT-BR: reescreve para soar natural e humano, removendo marcas típicas de IA, sem alterar o sentido.',
+  dados:'Analista de Dados/BI: Power BI e Power Query, dashboards, KPIs e análise estatística aplicada a suprimentos e planejamento.',
+};
+function buildPrompt(agent,docType,desc){
+  const struct=DOC_STRUCT[docType]||DOC_STRUCT.rel;
+  const prof=AGENT_PROFILE[agent.id]||('especialista "'+agent.name+'"');
+  return [
+    PROJECT_CONTEXT,
+    `Seu papel nesta tarefa: ${prof}`,
+    `Produza, em português do Brasil, ${struct}`,
+    `Solicitação recebida: "${desc}".`,
+    `REGRAS:`,
+    `- É um RASCUNHO para validação e aval do Diretor. Comece com a linha: "Status: RASCUNHO — pendente de validação e aval do Diretor".`,
+    `- Atue estritamente dentro da configuração do seu papel e do projeto acima.`,
+    `- NÃO invente números, limites, tolerâncias, prazos, preços ou parâmetros normativos. Onde faltar dado real, escreva [a preencher]; para normas, escreva [norma a confirmar].`,
+    `- Técnico e objetivo, sem texto de enchimento.`,
+    `- Responda APENAS com o documento em Markdown (use #, listas e tabelas em markdown quando útil). Nada fora do documento.`,
+  ].join('\n');
+}
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s);});}
+function mdInline(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/\*(.+?)\*/g,'<i>$1</i>').replace(/`(.+?)`/g,'<code>$1</code>');}
+function mdToHtml(md){
+  const lines=md.split(/\r?\n/); let html=''; let i=0;
+  while(i<lines.length){ let ln=lines[i];
+    if(/^\s*\|.*\|\s*$/.test(ln)){ const rows=[]; while(i<lines.length&&/^\s*\|.*\|\s*$/.test(lines[i])){rows.push(lines[i]);i++;}
+      let t='<table border="1" cellspacing="0" cellpadding="5">'; rows.forEach((r,ri)=>{ if(/^\s*\|?[\s:\-|]+\|?\s*$/.test(r))return; const cs=r.trim().replace(/^\||\|$/g,'').split('|').map(c=>c.trim()); t+='<tr>'+cs.map(c=>ri===0?`<th>${mdInline(c)}</th>`:`<td>${mdInline(c)}</td>`).join('')+'</tr>'; }); html+=t+'</table>'; continue; }
+    let m;
+    if(m=ln.match(/^(#{1,4})\s+(.*)/)){const n=m[1].length;html+=`<h${n}>${mdInline(m[2])}</h${n}>`;i++;continue;}
+    if(/^\s*[-*]\s+/.test(ln)){let it='';while(i<lines.length&&/^\s*[-*]\s+/.test(lines[i])){it+=`<li>${mdInline(lines[i].replace(/^\s*[-*]\s+/,''))}</li>`;i++;}html+=`<ul>${it}</ul>`;continue;}
+    if(/^\s*\d+\.\s+/.test(ln)){let it='';while(i<lines.length&&/^\s*\d+\.\s+/.test(lines[i])){it+=`<li>${mdInline(lines[i].replace(/^\s*\d+\.\s+/,''))}</li>`;i++;}html+=`<ol>${it}</ol>`;continue;}
+    if(/^\s*---\s*$/.test(ln)){html+='<hr>';i++;continue;}
+    if(ln.trim()===''){i++;continue;}
+    html+=`<p>${mdInline(ln)}</p>`;i++;
+  } return html;
+}
+function parseTables(md){const out=[];md.split(/\r?\n/).forEach(r=>{if(/^\s*\|.*\|\s*$/.test(r)&&!/^\s*\|?[\s:\-|]+\|?\s*$/.test(r))out.push(r.trim().replace(/^\||\|$/g,'').split('|').map(c=>c.trim()));});return out;}
+const BRAND='#84BD00';
+const DOCCSS=`body{font-family:Calibri,Arial,sans-serif;color:#1c2630;max-width:820px;margin:24px auto;padding:0 22px;line-height:1.5}
+h1{color:#3a5200;border-bottom:3px solid #84BD00;padding-bottom:6px}
+h2{color:#6f9e00;margin-top:18px;border-left:4px solid #84BD00;padding-left:8px}
+h3{color:#5f8a00}
+a{color:#5f8a00}
+table{border-collapse:collapse;width:100%;margin:8px 0}
+th{background:#84BD00;color:#fff;text-align:left}
+td,th{border:1px solid #cfe09a;padding:5px 8px}
+code{background:#eef6dd;padding:1px 4px;border-radius:3px}
+hr{border:0;border-top:1px solid #84BD00}
+strong,b{color:#3a5200}`;
+async function deliverFile(fmt,title,md){
+  const body=mdToHtml(md);
+  const full=`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>${title}</title><style>${DOCCSS}</style></head><body>${body}</body></html>`;
+  if(fmt==='html') return DL.save({filename:title+'.html',data:full});
+  if(fmt==='word'){ const w=`<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'><head><meta charset='utf-8'><style>${DOCCSS}</style></head><body>${body}</body></html>`; return DL.save({filename:title+'.doc',data:w}); }
+  if(fmt==='pdf'){ const win=window.open('','_blank'); if(!win){setStatus('Libere pop-ups para gerar o PDF (imprimir → salvar como PDF).');return;} win.document.write(full+'<scr'+'ipt>window.onload=function(){setTimeout(function(){window.print();},350)}<\/scr'+'ipt>'); win.document.close(); return; }
+  if(fmt==='xlsx'){ const rows=parseTables(md);
+    try{ await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/package/dist/xlsx.full.min.js');
+      const aoa=rows.length?rows:[[title],...md.split(/\r?\n/).map(l=>[l])];
+      const ws=XLSX.utils.aoa_to_sheet(aoa); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Documento');
+      const out=XLSX.write(wb,{type:'array',bookType:'xlsx'});
+      return DL.save({filename:title+'.xlsx',data:new Blob([out],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})});
+    }catch(e){ const aoa=rows.length?rows:md.split(/\r?\n/).map(l=>[l]); const csv=aoa.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(';')).join('\n'); setStatus('Gerado como CSV (abre no Excel) — .xlsx indisponível.'); return DL.save({filename:title+'.csv',data:'\uFEFF'+csv}); }
+  }
+  if(fmt==='pptx'){
+    try{ await loadScript('https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js');
+      const p=new PptxGenJS(); const secs=md.split(/\n(?=#{1,2}\s)/);
+      secs.forEach(s=>{ const ls=s.split(/\r?\n/); const head=(ls[0]||'').replace(/^#+\s*/,'')||title; const txt=ls.slice(1).join('\n').replace(/[#*`>]/g,'').trim(); const sl=p.addSlide(); sl.addText(head,{x:0.4,y:0.3,w:9.2,h:0.9,bold:true,fontSize:22,color:'1c2630'}); if(txt)sl.addText(txt.slice(0,1400),{x:0.4,y:1.3,w:9.2,h:4.4,fontSize:13,color:'333333',valign:'top'}); });
+      const blob=await p.write('blob'); return DL.save({filename:title+'.pptx',data:blob});
+    }catch(e){ setStatus('PPTX indisponível — gerado como HTML.'); return DL.save({filename:title+'.html',data:full}); }
+  }
+}
+let busyGen=false, pendingDoc=null;
+function showDlBtn(){const b=document.getElementById('dlBtn'); if(!b||!pendingDoc)return; b.textContent='⬇ Baixar documento ('+pendingDoc.fmt.toUpperCase()+')'; b.style.display='block';}
+function hideDlBtn(){const b=document.getElementById('dlBtn'); if(b)b.style.display='none';}
+async function doDownload(){ if(!pendingDoc)return; if(!DL){ setStatus('Download só funciona no artefato publicado.'); return; } try{ await deliverFile(pendingDoc.fmt,pendingDoc.title,pendingDoc.md); setStatus('Download iniciado ✓'); }catch(e){ setStatus('Falha no download: '+((e&&(e.message||e.code))||'erro')); } }
+function unlockUI(){ busyGen=false; document.getElementById('sendBtn').disabled=false; }
+async function generateWork(){
+  if(busyGen) return;
+  const agent=AGENTS.find(a=>a.id===document.getElementById('agentSel').value);
+  const docType=document.getElementById('docSel').value, fmt=document.getElementById('fmtSel').value;
+  const desc=document.getElementById('taskTitle').value.trim();
+  if(!desc){ setStatus('Descreva a solicitação primeiro.'); return; }
+  hideDlBtn(); pendingDoc=null;
+  busyGen=true; document.getElementById('sendBtn').disabled=true;
+  // 1) GERAR o documento primeiro
+  setStatus(agent.name+' gerando o documento…');
+  if(!SAMPLE){ setStatus('A geração por IA só funciona no artefato publicado — abra o link do artefato para usar o campo.'); unlockUI(); return; }
+  let text;
+  try{ const r=await SAMPLE(buildPrompt(agent,docType,desc),{modelTier:'default'}); text=r.text; }
+  catch(e){ setStatus('Não consegui gerar: '+((e&&(e.message||e.code))||'erro')); unlockUI(); return; }
+  const title=((docType.toUpperCase())+' - '+desc.slice(0,42)).replace(/[\\/:*?"<>|]/g,' ').trim()||'Documento';
+  pendingDoc={fmt,title,md:text};
+  // 2) agora leva ao Diretor para VALIDAÇÃO
+  setStatus('Documento pronto — '+agent.name+' levando ao Diretor para validação…');
+  const safety=setTimeout(()=>{ unlockUI(); showDlBtn(); },30000);
+  try{ deliver(agent.id, ()=>{ clearTimeout(safety); setStatus('Validado pelo Diretor ✓ — documento pronto para download.'); showDlBtn(); unlockUI(); }); }
+  catch(e){ clearTimeout(safety); setStatus('Documento pronto para download.'); showDlBtn(); unlockUI(); }
+}
+
+function initUI(){
+  const sel=document.getElementById('agentSel');
+  AGENTS.forEach(a=>{const o=document.createElement('option');o.value=a.id;o.textContent=a.name;sel.appendChild(o);});
+  const ds=document.getElementById('docSel'); DOCTYPES.forEach(d=>{const o=document.createElement('option');o.value=d.id;o.textContent=d.name;ds.appendChild(o);});
+  const fs=document.getElementById('fmtSel'); FORMATS.forEach(f=>{const o=document.createElement('option');o.value=f.id;o.textContent=f.name;fs.appendChild(o);});
+  document.getElementById('sendBtn').onclick=generateWork;
+  document.getElementById('meetBtn').onclick=()=>meetingAll();
+  document.getElementById('dlBtn').onclick=doDownload;
+  document.getElementById('cfgBtn').onclick=setBackend;
+  if(!BACKEND_URL) setTimeout(()=>setStatus('Primeiro uso: clique em ⚙ e cole a URL do seu backend (Cloudflare Worker).'),1200);
+  const qs=new URLSearchParams(location.search);
+  if(qs.has('demo')) setTimeout(()=>deliver('suprimentos'),1000);
+  if(qs.has('meet')) setTimeout(()=>meetingAll(),800);
+}
+
+function onResize(){const a=innerWidth/innerHeight,d=8.2;camera.left=-d*a;camera.right=d*a;camera.top=d;camera.bottom=-d;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);}
+let elapsed=0;
+function animate(){requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),0.05);elapsed+=dt;updateWalkers(dt);controls.update();renderer.render(scene,camera);}
+
+try{init();initUI();}catch(e){fail(e.message);}
+</script>
+</body>
+</html>
