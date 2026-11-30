@@ -1,0 +1,465 @@
+#!/usr/bin/env node
+// Testes de interface (Playwright). Uso: node tests/ui/run.cjs [filtro]
+// Sobe um servidor http local servindo o repositório, simula o backend (§8) via page.route
+// e, se js/scene/engine.js ainda não existir, serve um stub que registra as chamadas da SceneAPI.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+let chromium;
+try { ({ chromium } = require('playwright')); }
+catch { ({ chromium } = require(require('child_process').execSync('npm root -g').toString().trim() + '/playwright')); }
+const { MockBackend } = require('./mock-backend.cjs');
+
+const ROOT = path.resolve(__dirname, '../..');
+const SHOTS = path.join(__dirname, 'shots');
+fs.mkdirSync(SHOTS, { recursive: true });
+const FILTER = process.argv[2] || '';
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.glb': 'model/gltf-binary' };
+const server = http.createServer((req, res) => {
+  const u = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  let f = path.join(ROOT, u);
+  if (!f.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
+  if (fs.existsSync(f) && fs.statSync(f).isDirectory()) f = path.join(f, 'index.html');
+  if (!fs.existsSync(f)) { res.writeHead(404); return res.end('not found'); }
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+  if (req.method === 'HEAD') return res.end();
+  fs.createReadStream(f).pipe(res);
+});
+
+const HAS_ENGINE = fs.existsSync(path.join(ROOT, 'js/scene/engine.js'));
+// módulos de outros donos que podem ainda não existir nesta branch: o 404 deles é esperado
+const OPTIONAL = ['js/scene/engine.js', 'js/scene/characters.js', 'js/markdown.js', 'js/export/index.js', 'vendor/three/', 'vendor/export/'];
+
+let ORIGIN;
+const results = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function assert(cond, msg) { if (!cond) throw new Error('Falhou: ' + msg); }
+
+async function setup(browser, { width = 1366, height = 820, mode = 'stub', mock = new MockBackend(), storage } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', acceptDownloads: true });
+  const page = await ctx.newPage();
+  const errors = [];
+  const allowed401 = { n: 0 };
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    const t = m.text();
+    const loc = (m.location() && m.location().url) || '';
+    if (/status of 401/.test(t) && allowed401.n > 0) return;                 // 401 provocado pelo teste
+    // respostas de erro provocadas de propósito pelo teste (o navegador registra todo 4xx de rede como erro)
+    if (/status of 409/.test(t) && /\/(validate|approve)$/.test(loc)) return;  // 409 self_approval
+    if (/status of 400/.test(t) && /\/api\/requests$/.test(loc)) return;      // 400 search_off
+    if (/status of 404/.test(t) && OPTIONAL.some((o) => loc.includes(o))) return; // módulo de outro dono ainda ausente
+    if (mode === 'no3d' && /engine\.js/.test(loc)) return;
+    errors.push(t + (loc ? ' @ ' + loc : ''));
+  });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  await page.route('**/mockapi/**', (route) => mock.handle(route));
+  if (mode === 'no3d') {
+    await page.route('**/js/scene/engine.js', (r) => r.fulfill({ status: 404, body: 'sem 3D' }));
+  } else if (!HAS_ENGINE || mode === 'stub') {
+    await page.route('**/js/scene/engine.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(path.join(__dirname, 'stub-engine.js'), 'utf8') }));
+  }
+  await page.addInitScript(({ base, storage }) => {
+    if (!sessionStorage.getItem('__init')) {
+      sessionStorage.setItem('__init', '1');
+      localStorage.setItem('predio_backend', base);
+      for (const [k, v] of Object.entries(storage || {})) localStorage.setItem(k, v);
+    }
+  }, { base: ORIGIN + '/mockapi', storage });
+  return { ctx, page, errors, mock, allowed401 };
+}
+
+async function gotoApp(page) { await page.goto(ORIGIN + '/index.html'); }
+async function login(page, email, pass, remember = false) {
+  await page.waitForSelector('#loginForm');
+  await page.fill('#lEmail', email);
+  await page.fill('#lPass', pass);
+  if (remember) await page.check('#lRemember'); else await page.uncheck('#lRemember');
+  await page.click('#lBtn');
+}
+const calls = (page, name) => page.evaluate((n) => (window.__sceneCalls || []).filter((c) => !n || c.name === n), name);
+async function noHScroll(page, label) {
+  const r = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, bw: document.body.scrollWidth }));
+  assert(r.sw <= r.cw && r.bw <= r.cw, `${label}: sem rolagem horizontal (scrollWidth ${r.sw}/${r.bw} > ${r.cw})`);
+}
+async function shot(page, name) { await page.waitForTimeout(350); await page.screenshot({ path: path.join(SHOTS, name + '.png') }); }
+async function enterAsBruno(page, remember = false) {
+  await gotoApp(page);
+  await login(page, 'bruno@equipe.com', 'senha-bruno', remember);
+  await page.waitForSelector('body.in');
+  await page.waitForSelector('#guide');
+}
+async function openTab(page, id) { await page.click('#tab-' + id); }
+async function waitChip(page, id, text, timeout = 20000) {
+  await page.waitForFunction(({ id, text }) => {
+    const li = document.querySelector(`#reqList li[data-id="${id}"]`);
+    return li && li.textContent.includes(text);
+  }, { id, text }, { timeout });
+}
+
+// ============================================================================ testes
+const T = [];
+const test = (name, fn) => T.push({ name, fn });
+
+test('login errado mostra erro; certo + primeiro acesso abre editor e salva avatar', async (b) => {
+  const s = await setup(b);
+  const { page, mock } = s;
+  await gotoApp(page);
+  await page.waitForSelector('#loginForm');
+  assert(await page.getAttribute('#lEmail', 'autocomplete') === 'username', 'autocomplete do e-mail');
+  assert(await page.getAttribute('#lPass', 'autocomplete') === 'current-password', 'autocomplete da senha');
+  assert(await page.locator('.srv').evaluate((d) => !d.open), 'campo do servidor recolhido quando há URL');
+  assert(await page.isVisible('text=Não marque em computador compartilhado'), 'nota do "manter conectado"');
+  await shot(page, '01-login');
+  s.allowed401.n++;
+  await login(page, 'ana@equipe.com', 'errada');
+  await page.waitForSelector('.login-msg.m-crit');
+  assert((await page.textContent('#loginMsg')).includes('incorretos'), 'mensagem de senha errada');
+  await shot(page, '02-login-erro');
+  await login(page, 'ana@equipe.com', 'senha-ana', false);
+  await page.waitForSelector('.avatar-dlg');
+  assert(await page.isVisible('text=Crie seu personagem'), 'editor no primeiro acesso');
+  for (const t of ['Pele', 'Cabelo', 'Roupa', 'Acessórios', 'Raspado', 'Rabo de cavalo', 'Social com gravata', 'Vestido', 'Saia', 'Headset']) {
+    assert(await page.locator('.avatar-dlg').getByText(t, { exact: true }).count() > 0, 'rótulo ' + t);
+  }
+  assert(!(await page.locator('.avatar-dlg').textContent()).match(/masculino|feminino/i), 'sem conjunto masculino/feminino');
+  await page.click('#avRandom');
+  await page.locator('.avatar-dlg .seg', { hasText: 'Longo' }).click();
+  await page.locator('.avatar-dlg .seg', { hasText: 'Vestido' }).click();
+  assert(await page.locator('.avatar-dlg .seg', { hasText: 'Saia' }).isDisabled(), 'calça/saia desativada com vestido');
+  await page.locator('.avatar-dlg .seg', { hasText: 'Blazer' }).click();
+  await page.locator('.avatar-dlg .seg', { hasText: 'Saia' }).click();
+  await page.check('#av-glasses');
+  await page.locator('[aria-label="Tom de pele #95603C"], .swatch').first().click();
+  await page.waitForTimeout(150);
+  await shot(page, '03-editor-avatar');
+  await page.click('#avSave');
+  await page.waitForSelector('body.in');
+  const put = mock.log.find((l) => l.method === 'PUT' && l.path === '/api/me/avatar');
+  assert(put && put.body.avatar.hairLength === 'long' && put.body.avatar.top === 'blazer' && put.body.avatar.bottom === 'skirt' && put.body.avatar.glasses === true, 'PUT /api/me/avatar com o avatar escolhido');
+  // manter conectado desmarcado → sessionStorage
+  const st = await page.evaluate(() => ({ ls: localStorage.getItem('predio_token'), ss: sessionStorage.getItem('predio_token') }));
+  assert(!st.ls && st.ss, 'token em sessionStorage quando "manter conectado" desmarcado');
+  // entrada: enterUser + botão Pular
+  await page.waitForSelector('#entrance:not([hidden])');
+  await shot(page, '04-entrada');
+  await page.click('#skipEntrance');
+  const eu = await calls(page, 'enterUser');
+  assert(eu.length === 1 && eu[0].args[0].id === 'ana@equipe.com' && eu[0].args[0].deskIndex === 0 && eu[0].args[0].avatar.glasses === true, 'enterUser com id, avatar e deskIndex');
+  assert((await calls(page, 'skipEntrance')).length === 1, 'skipEntrance chamado');
+  await page.waitForSelector('#entrance', { state: 'hidden' });
+  return s;
+});
+
+test('manter conectado usa localStorage e sobrevive a recarregar; deskIndex estável', async (b) => {
+  const s = await setup(b, { storage: { predio_desks: JSON.stringify(['ana@equipe.com']) } });
+  const { page } = s;
+  await enterAsBruno(page, true);
+  const st = await page.evaluate(() => ({ ls: localStorage.getItem('predio_token'), ss: sessionStorage.getItem('predio_token') }));
+  assert(st.ls && !st.ss, 'token em localStorage com "manter conectado"');
+  assert(!(await page.$('.avatar-dlg')), 'sem editor quando já tem avatar');
+  await page.waitForTimeout(300);
+  assert((await calls(page, 'enterUser'))[0].args[0].deskIndex === 1, 'segunda pessoa → mesa 1');
+  await page.reload();
+  await page.waitForSelector('body.in');
+  assert(await page.textContent('#userName') === 'Bruno Lima', 'sessão restaurada após recarregar');
+  assert((await calls(page, 'enterUser'))[0].args[0].deskIndex === 1, 'mesa estável após recarregar');
+  await shot(page, '05-principal-desktop');
+  return s;
+});
+
+test('configurações: editar avatar, qualidade, pular entrada e sair', async (b) => {
+  const s = await setup(b);
+  const { page, mock } = s;
+  await enterAsBruno(page);
+  await page.click('#skipEntrance');
+  await page.click('#gearBtn');
+  await page.waitForSelector('.settings-dlg');
+  await shot(page, '06-configuracoes');
+  await page.check('#q-economica');
+  assert((await calls(page, 'setQuality')).some((c) => c.args[0] === 'economica'), 'setQuality("economica")');
+  await page.check('#prefSkip');
+  assert(await page.evaluate(() => localStorage.getItem('predio_skip_entrance')) === '1', 'preferência de pular entrada salva');
+  await page.click('#setAvatar');
+  await page.waitForSelector('.avatar-dlg');
+  assert(await page.isVisible('text=Editar personagem'), 'editor em modo edição');
+  await page.locator('.avatar-dlg .seg', { hasText: 'Coque' }).click();
+  await page.uncheck('#av-beard');
+  await page.click('#avSave');
+  await page.waitForSelector('.avatar-dlg', { state: 'detached' });
+  const put = mock.log.filter((l) => l.method === 'PUT').pop();
+  assert(put.body.avatar.hairType === 'bun' && put.body.avatar.beard === false, 'avatar editado enviado');
+  const up = await calls(page, 'updateUserAvatar');
+  assert(up.length === 1 && up[0].args[0] === 'bruno@equipe.com' && up[0].args[1].hairType === 'bun', 'updateUserAvatar chamado');
+  // pular entrada: no próximo login não mostra o botão
+  await page.click('#gearBtn');
+  await page.click('#setLogout');
+  await page.waitForSelector('#loginForm');
+  assert(await page.evaluate(() => !localStorage.getItem('predio_token') && !sessionStorage.getItem('predio_token')), 'sair limpa o token');
+  await login(page, 'bruno@equipe.com', 'senha-bruno');
+  await page.waitForSelector('body.in');
+  await page.waitForTimeout(400);
+  assert(await page.locator('#entrance').isHidden(), 'entrada pulada pela preferência');
+  assert((await calls(page, 'skipEntrance')).length >= 2, 'skipEntrance automático');
+  return s;
+});
+
+test('pedido assíncrono: Gerando… → Aguardando Jurídico, deliver; validar e aval com autoaprovação', async (b) => {
+  const s = await setup(b, { mock: new MockBackend({ genMs: 2500 }) });
+  const { page, mock } = s;
+  await gotoApp(page);
+  await login(page, 'carla@equipe.com', 'senha-carla');
+  await page.waitForSelector('body.in');
+  await page.click('#skipEntrance');
+  await openTab(page, 'solicitar');
+  await page.selectOption('#reqAgent', 'adv_contratual');
+  assert((await calls(page, 'setFloor')).some((c) => c.args[0] === 1), 'setFloor(1) ao escolher advogado');
+  assert(await page.inputValue('#reqDoc') === 'parecer', 'tipo de documento sugerido: parecer');
+  await page.selectOption('#reqOut', 'pdf');
+  await page.fill('#reqDesc', 'Parecer sobre cláusula de reajuste do contrato de transporte');
+  await page.setInputFiles('#reqFiles', [{ name: 'base.csv', mimeType: 'text/csv', buffer: Buffer.from('a;b\n1;2\n') }, { name: 'notas.md', mimeType: 'text/markdown', buffer: Buffer.from('# Notas') }]);
+  assert(await page.locator('.files li').count() === 2, 'dois anexos listados');
+  await shot(page, '07-solicitar');
+  await page.click('#reqSend');
+  await page.waitForSelector('#panel-pedidos:not([hidden])');
+  const post = mock.log.find((l) => l.method === 'POST' && l.path === '/api/requests');
+  assert(post.body.kind === 'documento' && post.body.output === 'pdf' && post.body.attachments.length === 2 && post.body.attachments[0].mediaType === 'text/csv' && Buffer.from(post.body.attachments[0].data, 'base64').toString() === 'a;b\n1;2\n', 'POST /api/requests com anexos base64');
+  const id = mock.docs[mock.docs.length - 1].id;
+  await waitChip(page, id, 'Gerando…', 3000);
+  await shot(page, '08-pedido-gerando');
+  await waitChip(page, id, 'Aguardando Jurídico', 15000);
+  await page.waitForFunction(() => (window.__sceneCalls || []).some((c) => c.name === 'deliver'));
+  const dl = await calls(page, 'deliver');
+  assert(dl[0].args[0] === 'adv_contratual' && dl[0].args[1] === 'coord', 'deliver(agente, "coord")');
+  assert(mock.log.some((l) => l.method === 'GET' && l.path === '/api/docs/' + id), 'consulta GET /api/docs/:id durante a geração');
+  await page.waitForSelector('.toast.t-ok >> text=ficou pronto');
+  assert(await page.locator('#guide .floor[data-floor="1"] .count').textContent() !== '', 'contador de pendências no 1º andar');
+  // abrir e validar (autoaprovação)
+  await page.click(`#reqList li[data-id="${id}"] .doc-open`);
+  await page.waitForSelector('#actValidate');
+  await page.click('#actValidate');
+  await page.waitForSelector('.inline-confirm');
+  assert((await page.textContent('.inline-confirm')).includes('Você gerou este documento'), 'confirmação inline de autoaprovação');
+  await shot(page, '09-autoaprovacao');
+  await page.click('#selfYes');
+  await page.waitForSelector('#actApprove');
+  const v = mock.log.filter((l) => l.path.endsWith('/validate'));
+  assert(v.length === 2 && !v[0].body.confirmSelf && v[1].body.confirmSelf === true, 'reenvio com confirmSelf:true');
+  assert((await calls(page, 'bubble')).some((c) => c.args[0] === 'coord_juridico' && c.args[2] === 'ok'), 'bubble no coordenador');
+  assert((await calls(page, 'deliver')).some((c) => c.args[0] === 'coord_juridico' && c.args[1] === 'diretor'), 'deliver coord_juridico → diretor');
+  await page.click('#actApprove');
+  await page.click('#selfYes');
+  await page.waitForSelector('#dlBtn');
+  assert((await calls(page, 'bubble')).some((c) => c.args[0] === 'diretor' && c.args[1] === '✓ APROVADO' && c.args[2] === 'ok'), 'bubble do diretor ✓ APROVADO');
+  assert((await page.textContent('.v-hist')).includes('(autoaprovado)'), 'histórico marca (autoaprovado)');
+  assert(await page.inputValue('#dlFmt') === 'pdf', 'formato do pedido pré-selecionado');
+  const body = await page.textContent('.v-body');
+  assert(/APROVADO/.test(body) && !/RASCUNHO/.test(body), 'texto final com status APROVADO');
+  await shot(page, '10-aprovado');
+  // baixar: com ou sem módulo de exportação, nunca quebra
+  await page.selectOption('#dlFmt', 'html');
+  const dlP = page.waitForEvent('download', { timeout: 4000 }).catch(() => null);
+  await page.click('#dlBtn');
+  const download = await dlP;
+  const hasExport = fs.existsSync(path.join(ROOT, 'js/export/index.js'));
+  if (!hasExport) await page.waitForSelector('.toast >> text=exportação');
+  else assert(download, 'download disparado pela exportação');
+  return s;
+});
+
+test('devolver exige observação inline; bubble crítico', async (b) => {
+  const s = await setup(b);
+  const { page, mock } = s;
+  await enterAsBruno(page);
+  await page.click('#skipEntrance');
+  await openTab(page, 'pedidos');
+  await page.click('#reqList li[data-id="seed-061"] .doc-open');   // pendente_diretor, criado pela Carla
+  await page.waitForSelector('#actReturn');
+  await page.click('#actReturn');
+  await page.click('#retSend');
+  assert((await page.textContent('#retErr')).includes('obrigatória'), 'observação obrigatória');
+  assert(!mock.log.some((l) => l.path.endsWith('/return')), 'não envia sem observação');
+  await page.fill('#retNote', 'Faltou a tabela de custos por fornecedor.');
+  await shot(page, '11-devolver');
+  await page.click('#retSend');
+  await page.waitForSelector('.v-meta >> text=Devolvido');
+  const r = mock.log.find((l) => l.path.endsWith('/return'));
+  assert(r.body.note === 'Faltou a tabela de custos por fornecedor.', 'nota enviada');
+  assert((await calls(page, 'bubble')).some((c) => c.args[0] === 'diretor' && c.args[2] === 'crit'), 'bubble crit');
+  assert((await page.textContent('.v-hist')).includes('Faltou a tabela'), 'nota no histórico');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.viewer-dlg', { state: 'detached' });
+  return s;
+});
+
+test('erro na geração mostra mensagem e "Tentar de novo"; pesquisa sem busca na web → aviso', async (b) => {
+  const s = await setup(b, { mock: new MockBackend({ genMs: 1500 }) });
+  const { page, mock } = s;
+  await enterAsBruno(page);
+  await page.click('#skipEntrance');
+  await openTab(page, 'solicitar');
+  await page.selectOption('#reqAgent', 'mrp');
+  await page.click('label[for=kindWeb]');
+  await page.fill('#reqDesc', 'SEMBUSCA preços de aço');
+  await page.click('#reqSend');
+  await page.waitForSelector('#reqErr:not(:empty)');
+  assert((await page.textContent('#reqErr')).includes('pesquisa na web'), 'mensagem search_off');
+  await page.click('label[for=kindDoc]');
+  await page.fill('#reqDesc', 'FALHA proposital para testar');
+  await page.click('#reqSend');
+  const id = mock.docs[mock.docs.length - 1].id;
+  await waitChip(page, id, 'Erro na geração', 12000);
+  await page.waitForSelector(`#reqList li[data-id="${id}"] .doc-err >> text=não respondeu`);
+  await page.waitForSelector('.toast.t-crit');
+  await shot(page, '12-erro');
+  await page.click(`#reqList li[data-id="${id}"] .doc-err button`);
+  await waitChip(page, id, 'Gerando…', 3000);
+  await waitChip(page, id, 'Aguardando Diretor', 12000);
+  assert(mock.log.some((l) => l.path === `/api/docs/${id}/retry`), 'POST /retry');
+  // xlsx sem SheetJS → recusa com mensagem (ou converte se a biblioteca existir)
+  await openTab(page, 'solicitar');
+  await page.setInputFiles('#reqFiles', [{ name: 'plan.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('PK') }]);
+  await page.fill('#reqDesc', 'Com planilha');
+  await page.click('#reqSend');
+  await page.waitForSelector('#reqErr:not(:empty)');
+  return s;
+});
+
+test('pesquisa por texto/status e paginação com cursor', async (b) => {
+  const s = await setup(b);
+  const { page, mock } = s;
+  await enterAsBruno(page);
+  await page.click('#skipEntrance');
+  await openTab(page, 'pedidos');
+  await page.waitForSelector('#reqList li.doc-item');
+  assert(await page.locator('#reqList li.doc-item').count() === 50, '50 na primeira página');
+  assert(await page.isVisible('#loadMore'), 'botão Carregar mais');
+  await page.click('#loadMore');
+  await page.waitForFunction(() => document.querySelectorAll('#reqList li.doc-item').length === 63);
+  assert(await page.locator('#loadMore').isHidden(), 'sem mais páginas');
+  assert(mock.log.some((l) => l.path === '/api/docs?cursor=50'), 'cursor enviado');
+  await openTab(page, 'pesquisar');
+  await page.fill('#searchQ', 'logistica');
+  const n1 = await page.locator('#searchList li.doc-item').count();
+  assert(n1 > 0 && n1 < 63, 'busca por agente filtra');
+  await page.fill('#searchQ', 'ana');
+  assert((await page.locator('#searchList li.doc-item').count()) === 1, 'busca por título/autor');
+  await page.fill('#searchQ', '');
+  await page.selectOption('#searchSt', 'aprovado');
+  const n2 = await page.locator('#searchList li.doc-item').count();
+  const chips = await page.locator('#searchList .chip').allTextContents();
+  assert(n2 > 0 && chips.every((c) => c.includes('Aprovado')), 'filtro de status');
+  await shot(page, '13-pesquisar');
+  // fontes: só http(s) viram link
+  await page.fill('#searchQ', 'Plano de compras');
+  await page.selectOption('#searchSt', '');
+  await page.click('#searchList .doc-open');
+  await page.waitForSelector('.v-sources');
+  assert(await page.locator('.v-sources a').count() === 1, 'link javascript: não vira link');
+  assert(await page.isVisible('.note.n-warn'), 'aviso de corte');
+  await shot(page, '14-visualizador');
+  return s;
+});
+
+test('andares, vista externa e guia recolhível', async (b) => {
+  const s = await setup(b);
+  const { page } = s;
+  await enterAsBruno(page);
+  await page.click('#skipEntrance');
+  await page.click('#guide .floor[data-floor="3"]');
+  assert((await calls(page, 'setFloor')).some((c) => c.args[0] === 3), 'setFloor(3)');
+  assert(await page.getAttribute('#guide .floor[data-floor="3"]', 'aria-current') === 'true', 'andar atual marcado');
+  await page.click('#viewExt');
+  assert((await calls(page, 'setView')).some((c) => c.args[0] === 'exterior'), 'setView("exterior")');
+  assert(await page.getAttribute('#viewExt', 'aria-pressed') === 'true', 'vista externa pressionada');
+  await page.click('#guideClose');
+  await page.waitForSelector('#guideOpen', { state: 'visible' });
+  await shot(page, '15-guia-recolhida');
+  await page.click('#guideOpen');
+  await page.waitForSelector('#guideClose', { state: 'visible' });
+  return s;
+});
+
+test('celular 390 px: sem rolagem horizontal; guia como gaveta; diálogos em tela cheia', async (b) => {
+  const s = await setup(b, { width: 390, height: 844 });
+  const { page } = s;
+  await gotoApp(page);
+  await page.waitForSelector('#loginForm');
+  await noHScroll(page, 'login');
+  await shot(page, '20-celular-login');
+  await login(page, 'ana@equipe.com', 'senha-ana');
+  await page.waitForSelector('.avatar-dlg');
+  await noHScroll(page, 'editor');
+  await shot(page, '21-celular-editor');
+  await page.click('#avSave');
+  await page.waitForSelector('body.in');
+  await page.click('#skipEntrance');
+  assert(await page.isVisible('#guideOpen'), 'botão da guia no celular');
+  await noHScroll(page, 'principal');
+  await shot(page, '22-celular-principal');
+  await page.click('#guideOpen');
+  await page.waitForTimeout(300);
+  await noHScroll(page, 'guia aberta');
+  await shot(page, '23-celular-guia');
+  await openTab(page, 'pedidos');
+  await page.waitForSelector('#reqList li.doc-item');
+  await shot(page, '24-celular-pedidos');
+  await page.click('#reqList li[data-id="ana-dir"] .doc-open');
+  await page.waitForSelector('#actApprove');
+  await noHScroll(page, 'visualizador');
+  await shot(page, '25-celular-visualizador');
+  await page.click('#vClose');
+  await page.click('#gearBtn');
+  await page.waitForSelector('.settings-dlg');
+  await noHScroll(page, 'configurações');
+  await shot(page, '26-celular-config');
+  return s;
+});
+
+test('sem 3D: interface funciona com vista 2D e prévia SVG do avatar', async (b) => {
+  const s = await setup(b, { mode: 'no3d' });
+  const { page } = s;
+  await gotoApp(page);
+  await login(page, 'ana@equipe.com', 'senha-ana');
+  await page.waitForSelector('.avatar-dlg .avatar-svg');
+  await page.click('#avSave');
+  await page.waitForSelector('body.in');
+  await page.waitForSelector('.flat');
+  await page.waitForTimeout(300);
+  assert(await page.locator('#entrance').isHidden(), 'sem 3D entra direto');
+  await page.click('#guide .floor[data-floor="1"]');
+  assert(await page.locator('.flat-floor.on').getAttribute('data-floor') === '1', 'vista 2D acompanha o andar');
+  await shot(page, '30-sem-3d');
+  return s;
+});
+
+// ============================================================================ execução
+(async () => {
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  ORIGIN = 'http://127.0.0.1:' + server.address().port;
+  const browser = await chromium.launch();
+  console.log(`Servidor: ${ORIGIN} · motor 3D: ${HAS_ENGINE ? 'real (rota stub nos testes)' : 'stub'}\n`);
+  for (const t of T) {
+    if (FILTER && !t.name.includes(FILTER)) continue;
+    const t0 = Date.now();
+    let s;
+    try {
+      s = await t.fn(browser);
+      if (s?.errors?.length) throw new Error('Erros de console:\n    ' + s.errors.join('\n    '));
+      results.push({ name: t.name, ok: true });
+      console.log(`✔ ${t.name} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+    } catch (e) {
+      results.push({ name: t.name, ok: false, err: e });
+      console.log(`✘ ${t.name}\n    ${e.message.split('\n').join('\n    ')}`);
+      try { const pages = browser.contexts().flatMap((c) => c.pages()); if (pages.length) await pages[pages.length - 1].screenshot({ path: path.join(SHOTS, 'FALHA-' + T.indexOf(t) + '.png') }); } catch { /* ignora */ }
+    } finally {
+      for (const c of browser.contexts()) await c.close();
+    }
+  }
+  await browser.close();
+  server.close();
+  const bad = results.filter((r) => !r.ok).length;
+  console.log(`\n${results.length - bad}/${results.length} testes passaram.`);
+  process.exit(bad ? 1 : 0);
+})();
