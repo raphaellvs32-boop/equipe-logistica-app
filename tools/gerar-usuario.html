@@ -5,49 +5,67 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Gerar usuário — Prédio</title>
 <style>
-  :root{--brand:#84BD00;--brand-text:#5F8A00;--ink:#1C2630;--muted:#5F6B79;--line:#D4DCE3;--bg:#F7F9FB}
-  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,Inter,sans-serif}
+  :root{--brand:#84BD00;--brand-text:#5F8A00;--ink:#1C2630;--muted:#5F6B79;--line:#D4DCE3;--bg:#F7F9FB;--crit:#C0392B;--ok:#4CA64C}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Inter,system-ui,sans-serif}
   main{max-width:640px;margin:32px auto;padding:0 16px}
   .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:24px;box-shadow:0 2px 8px rgba(28,38,48,.05)}
   h1{font-size:20px;margin:0 0 4px} p{color:var(--muted);margin:0 0 16px}
   label{display:block;font-weight:600;margin:12px 0 4px}
-  input,textarea{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:inherit}
+  input,textarea{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:inherit;color:var(--ink)}
+  input:focus,textarea:focus{outline:2px solid var(--brand);outline-offset:1px}
+  input[aria-invalid="true"]{border-color:var(--crit)}
   textarea{height:150px;font:12px/1.45 ui-monospace,monospace}
-  button{margin-top:16px;background:var(--brand);color:#fff;font-weight:700;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}
-  button.sec{background:#fff;color:var(--ink);border:1px solid var(--line);margin-left:8px}
+  button{margin-top:16px;background:var(--brand);color:#fff;font-weight:700;border:0;border-radius:8px;padding:10px 16px;cursor:pointer;font:inherit;font-weight:700}
+  button.sec{background:#fff;color:var(--ink);border:1px solid var(--line);margin-left:8px;font-weight:600}
+  .msg{min-height:20px;margin-top:12px;font-weight:600}
+  .msg.err{color:var(--crit)} .msg.ok{color:#2E6B2E}
+  ul{margin:12px 0 0;padding-left:20px;color:var(--muted)}
   .note{font-size:12px;color:var(--muted);margin-top:12px}
 </style>
 </head>
 <body>
 <main><div class="card">
   <h1>Gerar usuário do portal</h1>
-  <p>Roda só neste navegador: a senha não sai daqui. Gere uma linha por pessoa (até 3) e junte tudo no secret <b>USERS</b> do Worker.</p>
-  <label for="u">Usuário (login)</label><input id="u" placeholder="ex.: raphael" autocomplete="off" />
+  <p>Roda só neste navegador: a senha não sai daqui. Adicione uma pessoa por vez (até 3) e cole a lista no secret <b>USERS</b> do Worker.</p>
+  <label for="e">E-mail (login)</label><input id="e" type="email" placeholder="ex.: raphael@empresa.com.br" autocomplete="off" />
   <label for="n">Nome exibido</label><input id="n" placeholder="ex.: Raphael" autocomplete="off" />
   <label for="p">Senha (mín. 10 caracteres)</label><input id="p" type="password" autocomplete="new-password" />
   <button id="go">Adicionar à lista</button><button id="clr" class="sec">Limpar lista</button>
+  <div id="msg" class="msg" role="status" aria-live="polite"></div>
+  <ul id="people"></ul>
   <label for="out">Valor do secret USERS</label><textarea id="out" readonly>[]</textarea>
-  <div class="note">Copie todo o conteúdo acima e cole em Cloudflare → Worker → Settings → Variables and Secrets → <b>USERS</b> (tipo Secret).</div>
+  <div class="note">Copie todo o conteúdo acima e cole em Cloudflare → Worker → Settings → Variables and Secrets → <b>USERS</b> (tipo Secret). O login no portal é pelo e-mail, sem diferenciar maiúsculas e minúsculas.</div>
 </div></main>
 <script>
-const list=[];
+const list=[], MAX=3, ITER=10000;
+const $=(id)=>document.getElementById(id);
 const b64=(bytes)=>btoa(String.fromCharCode(...bytes));
+const EMAIL_RE=/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+function say(text,kind){const m=$('msg');m.textContent=text;m.className='msg '+(kind||'');}
+function render(){
+  $('out').value=JSON.stringify(list);
+  $('people').innerHTML='';
+  for(const x of list){const li=document.createElement('li');li.textContent=x.n+' — '+x.e;$('people').appendChild(li);}
+}
 async function hash(pass,salt,iter){
   const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveBits']);
   const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt,iterations:iter},key,256);
   return b64(new Uint8Array(bits));
 }
-document.getElementById('go').onclick=async()=>{
-  const u=document.getElementById('u').value.trim().toLowerCase(), n=document.getElementById('n').value.trim(), p=document.getElementById('p').value;
-  if(!/^[a-z0-9._-]{3,32}$/.test(u)) return alert('Usuário: 3–32 caracteres (letras minúsculas, números, . _ -).');
-  if(p.length<10) return alert('Use uma senha com pelo menos 10 caracteres.');
-  if(list.some(x=>x.u===u)) return alert('Esse usuário já está na lista.');
-  const salt=crypto.getRandomValues(new Uint8Array(16)), iter=10000;
-  list.push({u,n:n||u,s:b64(salt),i:iter,h:await hash(p,salt,iter)});
-  document.getElementById('out').value=JSON.stringify(list);
-  document.getElementById('p').value='';document.getElementById('u').value='';document.getElementById('n').value='';
+$('go').onclick=async()=>{
+  const e=$('e').value.trim().toLowerCase(), n=$('n').value.trim(), p=$('p').value;
+  $('e').removeAttribute('aria-invalid');
+  if(e.length>254||!EMAIL_RE.test(e)){$('e').setAttribute('aria-invalid','true');$('e').focus();return say('Informe um e-mail válido (ex.: nome@empresa.com.br).','err');}
+  if(p.length<10){$('p').focus();return say('Use uma senha com pelo menos 10 caracteres.','err');}
+  if(list.some(x=>x.e===e)) return say('Esse e-mail já está na lista.','err');
+  if(list.length>=MAX) return say('O portal aceita até '+MAX+' pessoas.','err');
+  const salt=crypto.getRandomValues(new Uint8Array(16));
+  list.push({e,n:n||e.split('@')[0],s:b64(salt),i:ITER,h:await hash(p,salt,ITER)});
+  render();
+  $('p').value='';$('e').value='';$('n').value='';
+  say('Pessoa adicionada. Total na lista: '+list.length+'.','ok');
 };
-document.getElementById('clr').onclick=()=>{list.length=0;document.getElementById('out').value='[]';};
+$('clr').onclick=()=>{list.length=0;render();say('Lista limpa.','');};
 </script>
 </body>
 </html>
