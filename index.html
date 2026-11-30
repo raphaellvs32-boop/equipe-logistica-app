@@ -3,44 +3,171 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Escritório 3D — Logística, Suprimentos & Planejamento Integrado</title>
+<title>Prédio — Logística, Suprimentos & Planejamento Integrado</title>
 <style>
-  html,body{margin:0;height:100%;background:#e9eef3;color:#21303f;font-family:ui-sans-serif,system-ui,sans-serif;overflow:hidden}
-  #app{position:fixed;inset:0}
-  canvas{display:block}
-  .hud{position:fixed;top:12px;left:12px;z-index:5;background:rgba(255,255,255,.85);border:1px solid #c7d2dc;border-radius:12px;padding:9px 12px;backdrop-filter:blur(6px);max-width:min(74vw,330px)}
-  .hud h1{margin:0 0 2px;font-size:13px;font-weight:650}
-  .hud p{margin:0;font-size:11px;color:#5b6775;line-height:1.5}
-  .err{position:fixed;left:12px;bottom:84px;z-index:10;background:rgba(120,30,30,.92);color:#fff;border-radius:10px;padding:10px 12px;font-size:12px;max-width:80vw;display:none}
-  .bar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:6;display:flex;gap:8px;align-items:center;background:rgba(255,255,255,.94);border:1px solid #c7d2dc;border-radius:14px;padding:9px 11px;box-shadow:0 6px 20px rgba(20,40,60,.12);max-width:min(97vw,1020px);flex-wrap:wrap}
-  .bar select,.bar input{font-size:13px;border:1px solid #c0cbd6;border-radius:9px;padding:8px 10px;background:#fff;color:#21303f;font-family:inherit}
-  .bar input{flex:1;min-width:150px}
-  .bar button{font-size:13px;font-weight:600;border:0;border-radius:9px;padding:9px 14px;cursor:pointer;color:#fff}
-  #sendBtn{background:#2f6f8a}#sendBtn:hover{background:#28607a}
-  #meetBtn{background:#b8893a}#meetBtn:hover{background:#a37a31}
-  #sendBtn:disabled,#meetBtn:disabled{opacity:.5;cursor:not-allowed}
-  .status{position:fixed;left:50%;bottom:72px;transform:translateX(-50%);z-index:6;font-size:12.5px;color:#21303f;background:rgba(255,255,255,.9);border:1px solid #c7d2dc;border-radius:9px;padding:6px 12px;display:none}
-  .dlbtn{position:fixed;left:50%;bottom:108px;transform:translateX(-50%);z-index:7;background:#84BD00;color:#fff;border:0;border-radius:10px;padding:10px 18px;font-size:13px;font-weight:700;cursor:pointer;box-shadow:0 6px 18px rgba(80,120,0,.32)}
-  .dlbtn:hover{background:#73a600}
+  :root{
+    --brand:#84BD00; --brand-hover:#73A600; --brand-text:#5F8A00; --brand-dark:#3A5200;
+    --tint:#EEF6DD; --tint2:#F5FAEB; --ink:#1C2630; --muted:#5F6B79; --line:#D4DCE3; --bg:#F7F9FB; --white:#FFFFFF;
+    --ok:#4CA64C; --warn:#D99A2B; --crit:#C0392B; --info:#2F6F8A;
+    --shadow:0 6px 20px rgba(28,38,48,.12); --r:12px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#DFE7EE;color:var(--ink);font:14px/1.45 system-ui,Inter,"Segoe UI",sans-serif;overflow:hidden}
+  #app{position:fixed;inset:0} canvas{display:block}
+  button{font:inherit;cursor:pointer}
+  button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid rgba(132,189,0,.55);outline-offset:1px}
+  .btn{border:0;border-radius:9px;padding:9px 14px;font-weight:600;color:#fff;background:var(--brand)}
+  .btn:hover{background:var(--brand-hover)} .btn:disabled{opacity:.5;cursor:not-allowed}
+  .btn.sec{background:#fff;color:var(--ink);border:1px solid var(--line)} .btn.sec:hover{background:var(--bg)}
+  .btn.info{background:var(--info)} .btn.crit{background:#fff;color:var(--crit);border:1px solid #E9B8B2}
+  .btn.warn{background:#B97C17}
+  .card{background:var(--white);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
+  .err3d{position:fixed;left:12px;bottom:96px;z-index:40;background:rgba(120,30,30,.92);color:#fff;border-radius:10px;padding:10px 12px;font-size:12px;max-width:80vw;display:none}
+
+  /* topo */
+  .hud{position:fixed;top:12px;left:12px;right:12px;z-index:5;display:flex;justify-content:space-between;gap:12px;pointer-events:none}
+  .hud>*{pointer-events:auto}
+  .brand{padding:10px 14px;display:flex;gap:10px;align-items:center;max-width:min(70vw,420px)}
+  .brand i{width:6px;align-self:stretch;border-radius:3px;background:var(--brand)}
+  .brand h1{margin:0;font-size:14px;font-weight:700;line-height:1.25}
+  .brand p{margin:2px 0 0;font-size:12px;color:var(--muted)}
+  .who{padding:8px 10px;display:flex;gap:10px;align-items:center;font-size:13px}
+  .who b{font-weight:600}
+
+  /* elevador */
+  .elev{position:fixed;left:12px;top:50%;transform:translateY(-50%);z-index:5;padding:8px;display:flex;flex-direction:column;gap:6px;width:168px}
+  .elev h2{margin:2px 4px 2px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}
+  .elev button div{white-space:nowrap;font-weight:inherit}
+  .elev button{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left;border:1px solid var(--line);background:#fff;border-radius:9px;padding:8px 10px;color:var(--ink)}
+  .elev button span{display:block;font-size:11px;color:var(--muted)}
+  .elev button.on{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:700}
+  .elev button.on span{color:#F5FAEB}
+  .cnt{min-width:22px;height:22px;border-radius:11px;background:var(--warn);color:#1C2630;font-size:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;padding:0 6px}
+  .cnt[hidden]{display:none}
+
+  /* barra de trabalho */
+  .bar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:6;display:flex;gap:8px;align-items:center;padding:10px;width:min(97vw,1080px);flex-wrap:wrap}
+  .bar select,.bar input{font:inherit;font-size:13px;border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:#fff;color:var(--ink)}
+  .bar select{max-width:210px} .bar input{flex:1;min-width:160px}
+  .status{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:6;font-size:13px;padding:7px 14px;display:none;max-width:92vw;text-align:center}
+
+  /* painel de documentos */
+  .drawer{position:fixed;top:0;right:0;bottom:0;width:min(420px,100vw);z-index:20;background:var(--bg);border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(28,38,48,.12);display:flex;flex-direction:column;transform:translateX(105%);transition:transform .22s ease}
+  .drawer.open{transform:none}
+  .dhead{padding:16px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);background:#fff}
+  .dhead h2{margin:0;font-size:16px}
+  .tabs{display:flex;gap:6px;padding:12px 16px 4px;flex-wrap:wrap}
+  .tabs button{border:1px solid var(--line);background:#fff;border-radius:16px;padding:5px 11px;font-size:12px;color:var(--ink)}
+  .tabs button.on{background:var(--brand-dark);border-color:var(--brand-dark);color:#fff}
+  .dlist{overflow:auto;padding:8px 16px 16px;display:flex;flex-direction:column;gap:8px}
+  .ditem{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;text-align:left;color:var(--ink);width:100%}
+  .ditem:hover{border-color:var(--brand)}
+  .ditem b{display:block;font-size:13px;margin-bottom:4px}
+  .meta{font-size:12px;color:var(--muted)}
+  .pill{display:inline-block;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:700;margin-right:6px}
+  .p-pendente_juridico{background:#FBEFD9;color:#7A5110} .p-pendente_diretor{background:#E1EEF3;color:#1F4E61}
+  .p-aprovado{background:#E3F2E3;color:#2A6129} .p-devolvido{background:#F8E1DE;color:#8E2A20}
+  .empty{color:var(--muted);font-size:13px;padding:24px 4px;text-align:center}
+
+  /* visualizador */
+  .modal{position:fixed;inset:0;z-index:30;background:rgba(28,38,48,.45);display:none;align-items:center;justify-content:center;padding:16px}
+  .modal.open{display:flex}
+  .viewer{width:min(900px,100%);max-height:92vh;display:flex;flex-direction:column;overflow:hidden}
+  .vhead{padding:16px 20px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+  .vhead h2{margin:0 0 4px;font-size:16px}
+  .vbody{overflow:auto;padding:4px 24px 16px}
+  .vbody h1{font-size:20px;color:var(--brand-dark);border-bottom:3px solid var(--brand);padding-bottom:6px}
+  .vbody h2{font-size:16px;color:var(--brand-text);border-left:4px solid var(--brand);padding-left:8px;margin-top:18px}
+  .vbody h3{font-size:14px;color:var(--brand-text)}
+  .vbody table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+  .vbody th{background:var(--brand);color:#fff;text-align:left} .vbody td,.vbody th{border:1px solid var(--line);padding:5px 8px}
+  .vbody tr:nth-child(even) td{background:var(--tint2)}
+  .vbody code{background:var(--tint);padding:1px 4px;border-radius:3px}
+  .warnbox{background:#FBEFD9;color:#6B470E;border-radius:8px;padding:8px 12px;margin:12px 0 0;font-size:13px}
+  .hist{font-size:12px;color:var(--muted);border-top:1px solid var(--line);margin-top:16px;padding-top:8px}
+  .hist div{margin:2px 0}
+  .vfoot{padding:12px 20px;border-top:1px solid var(--line);display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--bg)}
+  .vfoot select{font:inherit;border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:#fff}
+  .vfoot .grow{flex:1}
+
+  /* login */
+  .login{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(223,231,238,.55);backdrop-filter:blur(6px)}
+  .login[hidden]{display:none}
+  .lcard{width:min(400px,100%);padding:28px 28px 22px}
+  .lcard .stripe{height:6px;width:56px;border-radius:3px;background:var(--brand);margin-bottom:16px}
+  .lcard h1{margin:0;font-size:20px;line-height:1.3}
+  .lcard p.sub{margin:6px 0 18px;color:var(--muted);font-size:13px}
+  .lcard label{display:block;font-weight:600;font-size:13px;margin:12px 0 4px}
+  .lcard input{width:100%;font:inherit;border:1px solid var(--line);border-radius:9px;padding:10px 12px}
+  .lcard .btn{width:100%;margin-top:18px;padding:11px}
+  .lerr{color:var(--crit);font-size:13px;min-height:18px;margin-top:10px}
+  .lcard details{margin-top:14px;font-size:12px;color:var(--muted)}
+  .lcard details summary{cursor:pointer}
+  .lcard details input{margin-top:6px;font-size:12px}
+
+  @media (max-width:720px){
+    .elev{top:70px;bottom:auto;left:12px;right:12px;transform:none;flex-direction:row;width:auto;padding:6px}
+    .elev button{flex:1;padding:6px 8px;font-size:13px}
+    .elev h2{display:none}
+    .brand p{display:none}
+    .bar input{min-width:100%} .bar select{max-width:none;flex:1}
+  }
 </style>
 </head>
 <body>
 <div id="app"></div>
-<div class="err" id="err"></div>
+<div class="err3d" id="err"></div>
+
 <div class="hud">
-  <h1>Logística, Suprimentos &amp; Planejamento Integrado</h1>
-  <p>Arraste para girar · scroll/pinça para zoom.</p>
+  <div class="brand card"><i></i><div><h1>Logística, Suprimentos &amp; Planejamento Integrado</h1><p>Arraste para girar · scroll/pinça para zoom</p></div></div>
+  <div class="who card"><span>Olá, <b id="whoName">—</b></span><button class="btn sec" id="logoutBtn">Sair</button></div>
 </div>
-<div class="status" id="status"></div>
-<button id="dlBtn" class="dlbtn" style="display:none">⬇ Baixar documento</button>
-<div class="bar">
-  <select id="agentSel" title="Agente / especialista"></select>
-  <select id="docSel" title="Tipo de documento"></select>
-  <select id="fmtSel" title="Formato do arquivo"></select>
-  <input id="taskTitle" placeholder="Descreva a solicitação..." />
-  <button id="sendBtn">Gerar e enviar ao Diretor</button>
-  <button id="meetBtn">Reunião (todos)</button>
-  <button id="cfgBtn" title="Configurar backend (URL do Worker)" style="background:#5f6b79">⚙</button>
+
+<nav class="elev card" aria-label="Andares">
+  <h2>Elevador</h2>
+  <button data-floor="2"><div>Cobertura<span>Diretoria</span></div><i class="cnt" id="cnt2" hidden></i></button>
+  <button data-floor="1"><div>1º andar<span>Jurídico</span></div><i class="cnt" id="cnt1" hidden></i></button>
+  <button data-floor="0" class="on"><div>Térreo<span>Equipe</span></div></button>
+</nav>
+
+<div class="status card" id="status" role="status" aria-live="polite"></div>
+
+<div class="bar card">
+  <select id="agentSel" title="Especialista" aria-label="Especialista"></select>
+  <select id="docSel" title="Tipo de documento" aria-label="Tipo de documento"></select>
+  <input id="taskTitle" placeholder="Descreva a solicitação…" aria-label="Solicitação" maxlength="4000" />
+  <button class="btn" id="sendBtn">Gerar e enviar para aval</button>
+  <button class="btn sec" id="meetBtn" title="Reunião com a equipe do térreo">Reunião</button>
+  <button class="btn info" id="docsBtn">Documentos <i class="cnt" id="cntAll" hidden></i></button>
+</div>
+
+<aside class="drawer" id="drawer" aria-label="Documentos">
+  <div class="dhead"><h2>Documentos</h2><button class="btn sec" id="closeDrawer">Fechar</button></div>
+  <div class="tabs" id="tabs">
+    <button data-f="pend" class="on">Pendentes</button><button data-f="aprovado">Aprovados</button><button data-f="devolvido">Devolvidos</button><button data-f="all">Todos</button>
+  </div>
+  <div class="dlist" id="dlist"></div>
+</aside>
+
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="vTitle">
+  <div class="viewer card">
+    <div class="vhead"><div><h2 id="vTitle"></h2><div class="meta" id="vMeta"></div></div><button class="btn sec" id="vClose">Fechar</button></div>
+    <div class="vbody" id="vBody"></div>
+    <div class="vfoot" id="vFoot"></div>
+  </div>
+</div>
+
+<div class="login" id="login">
+  <form class="lcard card" id="loginForm" autocomplete="on">
+    <div class="stripe"></div>
+    <h1>Prédio — Logística, Suprimentos &amp; Planejamento Integrado</h1>
+    <p class="sub">Acesso restrito à equipe.</p>
+    <label for="lUser">Usuário</label><input id="lUser" autocomplete="username" required />
+    <label for="lPass">Senha</label><input id="lPass" type="password" autocomplete="current-password" required />
+    <button class="btn" id="lBtn" type="submit">Entrar</button>
+    <div class="lerr" id="lErr" role="alert"></div>
+    <details id="lSrv"><summary>Servidor (URL do Worker)</summary><input id="lBackend" placeholder="https://predio-ia.SEU-SUBDOMINIO.workers.dev" /></details>
+  </form>
 </div>
 
 <script type="importmap">
@@ -50,8 +177,11 @@
 }}
 </script>
 <script type="module">
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+// o 3D é carregado à parte: se o CDN falhar, login e documentos continuam funcionando
+let THREE, OrbitControls;
+
+// URL do backend (Cloudflare Worker). Preencha aqui para não precisar informar no login.
+const DEFAULT_BACKEND = '';
 
 const errBox=document.getElementById('err');
 function fail(m){ errBox.style.display='block'; errBox.textContent='Erro 3D: '+m; console.error(m); }
@@ -59,35 +189,12 @@ addEventListener('error', e=>fail(e.message));
 
 const SKIN=[0xf2c9a2,0xe0ac7e,0xc68a5e,0x95603c];
 const PANTS=0x2c313a, OUTSOLE=0x14171c;
-const UP_Y=3.6; // altura do mezanino
 // paletas estilo "The Office": variedade de roupas/cabelos
 const HC={blk:0x241a14,brn:0x5a3a22,gry:0x8a8f98,bl:0xc9a24b,au:0x7a3b2a};
 const TOP={white:0xeef1f4,blue:0x8fbfe0,blue2:0x5b7fa6,salmon:0xd98f84,lav:0xb9a7d6,teal:0x5fae9e,must:0xd1a93f,grey:0xb9c0c8,green:0x6ea06a,wine:0x9c5361};
 const JK={char:0x33373f,navy:0x27314a,brown:0x5a4632,grey:0x5b6672};
 const TIE={red:0xb5343a,navy:0x27314a,grn:0x2d6a4f};
 function P(sk,hr,st,bd,top,jkt,tie,hs){return {sk,hr,st,bd:!!bd,top,jkt:jkt||0,tie:tie||0,hs:!!hs};}
-
-// 15 agentes + diretor — perfis variados
-const AGENTS=[
-  {id:"suprimentos",name:"Suprimentos",ps:P(SKIN[1],HC.brn,'short',1,TOP.blue,0,0,1)},
-  {id:"comprador",name:"Comprador",ps:P(SKIN[0],HC.brn,'short',0,TOP.white,JK.char,TIE.red,0)},
-  {id:"estoque",name:"Estoque",ps:P(SKIN[0],HC.bl,'pony',0,TOP.teal,0,0,0)},
-  {id:"planejamento",name:"Planejamento",ps:P(SKIN[2],HC.blk,'short',1,TOP.white,0,0,0)},
-  {id:"mrp",name:"MRP",ps:P(SKIN[1],HC.gry,'bald',0,TOP.grey,0,0,0)},
-  {id:"logistica",name:"Logística",ps:P(SKIN[3],HC.blk,'short',1,TOP.must,0,0,0)},
-  {id:"custos",name:"Custos",ps:P(SKIN[1],HC.au,'long',0,TOP.lav,0,0,0)},
-  {id:"financeiro",name:"Financeiro",ps:P(SKIN[2],HC.gry,'short',0,TOP.white,JK.navy,TIE.navy,0)},
-  {id:"contratos",name:"Contratos",ps:P(SKIN[0],HC.blk,'short',0,TOP.blue2,0,0,1)},
-  {id:"solda",name:"Solda",ps:P(SKIN[3],HC.blk,'short',1,TOP.salmon,0,0,0)},
-  {id:"qualidade",name:"Qualidade",ps:P(SKIN[0],HC.brn,'pony',0,TOP.wine,0,0,0)},
-  {id:"seguranca",name:"Segurança",ps:P(SKIN[2],HC.gry,'short',0,TOP.blue,0,0,0)},
-  {id:"editor",name:"Editor",ps:P(SKIN[1],HC.brn,'short',1,TOP.white,0,0,0)},
-  {id:"humanizer",name:"Humanizer",ps:P(SKIN[0],HC.blk,'long',0,TOP.must,0,0,0)},
-  {id:"dados",name:"Dados",ps:P(SKIN[2],HC.blk,'short',0,TOP.green,0,0,1)},
-];
-const DIRECTOR={id:"diretor",name:"Diretor",ps:P(SKIN[1],HC.gry,'short',0,TOP.white,JK.char,TIE.red,0)};
-
-let renderer, scene, camera, controls; const people=[]; const clock=new THREE.Clock();
 
 function mat(c,o={}){return new THREE.MeshStandardMaterial({color:c,roughness:o.r??0.82,metalness:o.m??0,emissive:o.e??0x000000,emissiveIntensity:o.ei??1});}
 function M(geo,material,x,y,z,o={}){const m=new THREE.Mesh(geo,material);m.position.set(x||0,y||0,z||0);if(o.rx||o.ry||o.rz)m.rotation.set(o.rx||0,o.ry||0,o.rz||0);if(o.cast)m.castShadow=true;if(o.rec)m.receiveShadow=true;return m;}
@@ -96,7 +203,7 @@ function label(text,color){
   const c=document.createElement('canvas'); c.width=256; c.height=64; const g=c.getContext('2d');
   g.fillStyle=color||'#37506a'; roundRect(g,4,8,248,44,10); g.fill();
   g.fillStyle='#fff'; g.font='bold 26px Verdana'; g.textAlign='center'; g.textBaseline='middle'; g.fillText(text,128,32);
-  const tex=new THREE.CanvasTexture(c); tex.anisotropy=4;
+  const tex=new THREE.CanvasTexture(c); tex.anisotropy=4; tex.colorSpace=THREE.SRGBColorSpace;
   const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,depthTest:false}));
   sp.scale.set(1.5,0.375,1); return sp;
 }
@@ -133,115 +240,24 @@ function dressTorso(g,ps,cy,lean){
   return body;
 }
 
-function init(){
-  renderer=new THREE.WebGLRenderer({antialias:true});
-  renderer.setPixelRatio(Math.min(devicePixelRatio,2));
-  renderer.setSize(innerWidth,innerHeight);
-  renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
-  renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.12;
-  app.appendChild(renderer.domElement);
-  scene=new THREE.Scene(); scene.background=new THREE.Color(0xdfe7ee);
-
-  const d=8.2, a=innerWidth/innerHeight;
-  camera=new THREE.OrthographicCamera(-d*a,d*a,d,-d,0.1,200);
-  camera.position.set(13,13,16);
-  controls=new OrbitControls(camera,renderer.domElement);
-  controls.target.set(0,2.2,1.2);
-  controls.enableDamping=true; controls.dampingFactor=0.08;
-  controls.maxPolarAngle=Math.PI/2.1; controls.minZoom=0.5; controls.maxZoom=3;
-  controls.update();
-
-  scene.add(new THREE.HemisphereLight(0xffffff,0x9aa2ac,1.2));
-  scene.add(new THREE.AmbientLight(0xffffff,0.32));
-  const sun=new THREE.DirectionalLight(0xfff3df,1.3);
-  sun.position.set(10,20,12); sun.castShadow=true; sun.shadow.mapSize.set(2048,2048);
-  const s=18; Object.assign(sun.shadow.camera,{left:-s,right:s,top:s,bottom:-s,near:1,far:70}); sun.shadow.bias=-0.0004;
-  scene.add(sun);
-  [[-5,5,6],[5,5,3],[0,8,-3]].forEach(p=>{const pl=new THREE.PointLight(0xfff0d6,0.45,34);pl.position.set(p[0],p[1],p[2]);scene.add(pl);});
-
-  buildShell();
-  buildGround();
-  buildMezzanine();
-  addEventListener('resize',onResize);
-  animate();
-}
-
-function buildShell(){
-  const GX=[-9.5,9.5], GZF=7.5, GZB=-7; // térreo
-  // piso térreo
-  scene.add(M(new THREE.BoxGeometry(19,0.4,14.8),mat(0x7f8a97,{r:0.96}),0,-0.2,0.25,{rec:true}));
-  const grid=new THREE.GridHelper(19,19,0x93a0ad,0x93a0ad); grid.position.set(0,0.01,0.25); grid.material.opacity=0.22; grid.material.transparent=true; scene.add(grid);
-  // paredes térreo (fundo -z, esquerda -x)
-  const wm=mat(0xe9eef3,{r:0.95});
-  scene.add(M(new THREE.BoxGeometry(19,3.6,0.3),wm,0,1.6,-7,{rec:true}));
-  scene.add(M(new THREE.BoxGeometry(0.3,3.6,14.8),wm,-9.5,1.6,0.25,{rec:true}));
-  // rodapé
-  const bb=mat(0xb3bcc6);
-  scene.add(M(new THREE.BoxGeometry(19,0.22,0.34),bb,0,0.11,-6.86));
-  // janelas térreo (parede esquerda)
-  const win=mat(0xbfe0f3,{e:0x6fa6cd,ei:0.3,r:0.3});
-  for(let z=-4;z<=5;z+=3) scene.add(M(new THREE.BoxGeometry(0.06,1.7,2.0),win,-9.33,1.9,z));
-
-  // laje do mezanino (fundo), y=UP_Y, cobre z[-7,-1.5]
-  const MZF=-1.5;
-  scene.add(M(new THREE.BoxGeometry(19,0.3,5.5),mat(0x8a94a0,{r:0.9}),0,UP_Y-0.15,(MZF-7)/2,{rec:true}));
-  // teto do mezanino + paredes de cima
-  scene.add(M(new THREE.BoxGeometry(19,3.2,0.3),wm,0,UP_Y+1.6,-7,{rec:true}));
-  scene.add(M(new THREE.BoxGeometry(0.3,3.2,5.5),wm,-9.5,UP_Y+1.6,(MZF-7)/2,{rec:true}));
-  // guarda-corpo do mezanino (frente, z=MZF)
-  const rail=mat(0x5f6b79);
-  scene.add(M(new THREE.BoxGeometry(19,0.12,0.12),rail,0,UP_Y+0.9,MZF));
-  for(let x=-9;x<=9;x+=1.5) scene.add(M(new THREE.BoxGeometry(0.07,0.9,0.07),rail,x,UP_Y+0.45,MZF));
-  // janelas mezanino (fundo)
-  for(let x=-6;x<=6;x+=3) scene.add(M(new THREE.BoxGeometry(2.2,1.7,0.06),win,x,UP_Y+1.8,-6.83));
-
-  // painéis de luz nos dois tetos
-  const lp=new THREE.MeshBasicMaterial({color:0xfffaf0});
-  for(let x=-5;x<=5;x+=3.3)for(let z=1;z<=6;z+=2.5) scene.add(M(new THREE.PlaneGeometry(1.8,0.9),lp,x,3.45,z,{rx:Math.PI/2}));
-  for(let x=-5;x<=5;x+=3.3) scene.add(M(new THREE.PlaneGeometry(1.8,0.9),lp,x,UP_Y+3.05,-4.2,{rx:Math.PI/2}));
-
-  // escada (direita) subindo em -z de (z=0.6,y=0) até (z=-1.6,y=UP_Y)
-  buildStairs(7.6);
-  // copa / break (com alguém descansando)
-  coffeeStation(-3.4,0.1); cooler(-2.1,0.1); stool(-3.9,0.95); stool(-2.9,0.95); lounge(-4.7,0.7,0.25);
-  const relax=seatedPerson(P(SKIN[3],HC.blk,'short',1,TOP.green)); relax.position.set(-4.7,0.0,0.7); relax.rotation.y=0.25; scene.add(relax);
-  // serviços centrais (centro, junto à borda do mezanino)
-  centralCounter(0.8,-0.7);
-  // floreiras na mureta do mezanino
-  for(const px of [-7.2,-4.4,-1.6]) planterBox(px,-1.35,UP_Y,2.2);
-  // plantas / lixeira
-  plant(8.7,6.7); plant(-8.7,6.6); plant(6.4,-0.2); bin(-8.7,-0.2);
-}
-
-function buildStairs(cx){
-  const n=9, rise=UP_Y/n, z0=0.8, z1=-1.7, dz=(z1-z0)/n;
-  const sm=mat(0x9aa3af,{r:0.85});
-  for(let i=0;i<n;i++){
-    const y=rise*(i+0.5), z=z0+dz*(i+0.5);
-    scene.add(M(new THREE.BoxGeometry(2.2,rise,Math.abs(dz)+0.18),sm,cx,y-rise/2+0.0,z,{cast:true,rec:true}));
-  }
-  // corrimão
-  const rm=mat(0x5f6b79);
-  scene.add(M(new THREE.BoxGeometry(0.08,0.08,3.4),rm,cx-1.0,UP_Y*0.55,(z0+z1)/2,{rx:Math.atan2(UP_Y,z0-z1)}));
-}
 
 function plant(x,z,y){
   const g=new THREE.Group();
   g.add(M(new THREE.CylinderGeometry(0.33,0.27,0.6,12),mat(0xb1683f),0,0.3,0,{cast:true}));
   for(let i=0;i<4;i++){const l=M(new THREE.IcosahedronGeometry(0.42,0),mat(0x3f8f5a,{r:0.85}),(Math.random()-.5)*.35,0.9+i*0.26,(Math.random()-.5)*.35,{cast:true}); l.scale.setScalar(0.75+Math.random()*0.4); g.add(l);}
-  g.position.set(x,y||0,z); scene.add(g);
+  g.position.set(x,y||0,z); T.add(g);
 }
-function cooler(x,z,y){const g=new THREE.Group();g.add(M(new THREE.BoxGeometry(0.5,1.0,0.5),mat(0xeef2f6),0,0.5,0,{cast:true}));g.add(M(new THREE.CylinderGeometry(0.22,0.22,0.5,12),mat(0x6fc3e8,{e:0x225577,ei:0.25,r:0.3}),0,1.2,0));g.position.set(x,y||0,z);scene.add(g);}
-function bin(x,z,y){const g=new THREE.Group();g.add(M(new THREE.CylinderGeometry(0.2,0.16,0.55,12),mat(0x5b6675),0,0.27,0,{cast:true}));g.position.set(x,y||0,z);scene.add(g);}
+function cooler(x,z,y){const g=new THREE.Group();g.add(M(new THREE.BoxGeometry(0.5,1.0,0.5),mat(0xeef2f6),0,0.5,0,{cast:true}));g.add(M(new THREE.CylinderGeometry(0.22,0.22,0.5,12),mat(0x6fc3e8,{e:0x225577,ei:0.25,r:0.3}),0,1.2,0));g.position.set(x,y||0,z);T.add(g);}
+function bin(x,z,y){const g=new THREE.Group();g.add(M(new THREE.CylinderGeometry(0.2,0.16,0.55,12),mat(0x5b6675),0,0.27,0,{cast:true}));g.position.set(x,y||0,z);T.add(g);}
 // floreira comprida (mureta do mezanino)
-function planterBox(x,z,y,len){const g=new THREE.Group();g.add(M(new THREE.BoxGeometry(len,0.42,0.5),mat(0x8a5a38,{r:0.8}),0,0.21,0,{cast:true}));g.add(M(new THREE.BoxGeometry(len-0.1,0.1,0.4),mat(0x4a3324),0,0.42,0));for(let i=0;i<Math.floor(len/0.5);i++){const lx=-len/2+0.35+i*0.5;const h=0.4+Math.random()*0.5;g.add(M(new THREE.ConeGeometry(0.2,h,6),mat(0x3f8f5a,{r:0.85}),lx,0.42+h/2,(Math.random()-.5)*0.15,{cast:true}));}g.position.set(x,y||0,z);scene.add(g);}
+function planterBox(x,z,y,len){const g=new THREE.Group();g.add(M(new THREE.BoxGeometry(len,0.42,0.5),mat(0x8a5a38,{r:0.8}),0,0.21,0,{cast:true}));g.add(M(new THREE.BoxGeometry(len-0.1,0.1,0.4),mat(0x4a3324),0,0.42,0));for(let i=0;i<Math.floor(len/0.5);i++){const lx=-len/2+0.35+i*0.5;const h=0.4+Math.random()*0.5;g.add(M(new THREE.ConeGeometry(0.2,h,6),mat(0x3f8f5a,{r:0.85}),lx,0.42+h/2,(Math.random()-.5)*0.15,{cast:true}));}g.position.set(x,y||0,z);T.add(g);}
 // balcão/copa com cafeteira
-function coffeeStation(x,z,y){const g=new THREE.Group();g.add(M(new THREE.BoxGeometry(1.4,0.9,0.6),mat(0xdfe4ea,{r:0.6}),0,0.45,0,{cast:true}));g.add(M(new THREE.BoxGeometry(1.4,0.06,0.62),mat(0x9099a3),0,0.93,0));g.add(M(new THREE.BoxGeometry(0.34,0.4,0.3),mat(0x2b2f38),-0.4,1.16,0,{cast:true}));g.add(M(new THREE.BoxGeometry(0.3,0.05,0.26),mat(0x17191e),-0.4,0.96,0));g.add(M(new THREE.CylinderGeometry(0.12,0.1,0.26,10),mat(0x3a424e),0.3,1.09,0.05));g.position.set(x,y||0,z);scene.add(g);}
-function lounge(x,z,y,ry){const g=new THREE.Group();const m=mat(0xcbb89a,{r:0.9});g.add(M(new THREE.BoxGeometry(0.8,0.16,0.8),m,0,0.42,0,{cast:true}));g.add(M(new THREE.BoxGeometry(0.8,0.6,0.16),m,0,0.7,-0.32,{cast:true}));[-0.42,0.42].forEach(sx=>g.add(M(new THREE.BoxGeometry(0.14,0.4,0.8),m,sx,0.55,0,{cast:true})));g.position.set(x,y||0,z);g.rotation.y=ry||0;scene.add(g);}
-function stool(x,z,y){const g=new THREE.Group();g.add(M(new THREE.CylinderGeometry(0.2,0.2,0.1,12),mat(0x3a424e),0,0.56,0,{cast:true}));for(let i=0;i<3;i++){const a=i/3*Math.PI*2;g.add(M(new THREE.CylinderGeometry(0.03,0.03,0.56,6),mat(0x6b7682),Math.sin(a)*0.14,0.28,Math.cos(a)*0.14,{rx:0.08}));}g.position.set(x,y||0,z);scene.add(g);}
+function coffeeStation(x,z,y){const g=new THREE.Group();g.add(M(new THREE.BoxGeometry(1.4,0.9,0.6),mat(0xdfe4ea,{r:0.6}),0,0.45,0,{cast:true}));g.add(M(new THREE.BoxGeometry(1.4,0.06,0.62),mat(0x9099a3),0,0.93,0));g.add(M(new THREE.BoxGeometry(0.34,0.4,0.3),mat(0x2b2f38),-0.4,1.16,0,{cast:true}));g.add(M(new THREE.BoxGeometry(0.3,0.05,0.26),mat(0x17191e),-0.4,0.96,0));g.add(M(new THREE.CylinderGeometry(0.12,0.1,0.26,10),mat(0x3a424e),0.3,1.09,0.05));g.position.set(x,y||0,z);T.add(g);}
+function lounge(x,z,y,ry){const g=new THREE.Group();const m=mat(0xcbb89a,{r:0.9});g.add(M(new THREE.BoxGeometry(0.8,0.16,0.8),m,0,0.42,0,{cast:true}));g.add(M(new THREE.BoxGeometry(0.8,0.6,0.16),m,0,0.7,-0.32,{cast:true}));[-0.42,0.42].forEach(sx=>g.add(M(new THREE.BoxGeometry(0.14,0.4,0.8),m,sx,0.55,0,{cast:true})));g.position.set(x,y||0,z);g.rotation.y=ry||0;T.add(g);}
+function stool(x,z,y){const g=new THREE.Group();g.add(M(new THREE.CylinderGeometry(0.2,0.2,0.1,12),mat(0x3a424e),0,0.56,0,{cast:true}));for(let i=0;i<3;i++){const a=i/3*Math.PI*2;g.add(M(new THREE.CylinderGeometry(0.03,0.03,0.56,6),mat(0x6b7682),Math.sin(a)*0.14,0.28,Math.cos(a)*0.14,{rx:0.08}));}g.position.set(x,y||0,z);T.add(g);}
 // balcão de serviços centrais com impressora
-function centralCounter(x,z,y){const g=new THREE.Group();g.add(M(new THREE.BoxGeometry(3.2,0.95,0.75),mat(0x3a424e,{r:0.6}),0,0.475,0,{cast:true,rec:true}));g.add(M(new THREE.BoxGeometry(3.3,0.07,0.85),mat(0xc3ccd6),0,0.98,0));g.add(M(new THREE.BoxGeometry(0.9,0.55,0.6),mat(0xe9edf1),0.9,1.28,0,{cast:true}));g.add(M(new THREE.BoxGeometry(0.8,0.08,0.5),mat(0x2b2f38),0.9,1.0,0.12));const lb=label("SERVIÇOS CENTRAIS","#4a5663");lb.position.set(0,2.1,0);lb.scale.set(2.0,0.4,1);g.add(lb);g.position.set(x,y||0,z);scene.add(g);}
-function credenza(x,z,y){const g=new THREE.Group();g.add(M(new THREE.BoxGeometry(2.4,0.9,0.5),mat(0x6b4a30,{r:0.6}),0,0.45,0,{cast:true}));g.add(M(new THREE.BoxGeometry(2.42,0.06,0.54),mat(0x7a5436),0,0.9,0));for(let i=-1;i<2;i++)g.add(M(new THREE.BoxGeometry(0.7,0.7,0.04),mat(0x5a3e28),i*0.78,0.47,0.27));g.position.set(x,y||0,z);scene.add(g);}
+function centralCounter(x,z,y){const g=new THREE.Group();g.add(M(new THREE.BoxGeometry(3.2,0.95,0.75),mat(0x3a424e,{r:0.6}),0,0.475,0,{cast:true,rec:true}));g.add(M(new THREE.BoxGeometry(3.3,0.07,0.85),mat(0xc3ccd6),0,0.98,0));g.add(M(new THREE.BoxGeometry(0.9,0.55,0.6),mat(0xe9edf1),0.9,1.28,0,{cast:true}));g.add(M(new THREE.BoxGeometry(0.8,0.08,0.5),mat(0x2b2f38),0.9,1.0,0.12));const lb=label("SERVIÇOS CENTRAIS","#4a5663");lb.position.set(0,2.1,0);lb.scale.set(2.0,0.4,1);g.add(lb);g.position.set(x,y||0,z);T.add(g);}
+function credenza(x,z,y){const g=new THREE.Group();g.add(M(new THREE.BoxGeometry(2.4,0.9,0.5),mat(0x6b4a30,{r:0.6}),0,0.45,0,{cast:true}));g.add(M(new THREE.BoxGeometry(2.42,0.06,0.54),mat(0x7a5436),0,0.9,0));for(let i=-1;i<2;i++)g.add(M(new THREE.BoxGeometry(0.7,0.7,0.04),mat(0x5a3e28),i*0.78,0.47,0.27));g.position.set(x,y||0,z);T.add(g);}
 // sala de reunião de vidro (fechada)
 function glassRoom(x,z,y){const g=new THREE.Group();const glass=new THREE.MeshStandardMaterial({color:0xcfe6f2,transparent:true,opacity:0.16,roughness:0.08,metalness:0.1});const frame=mat(0x9aa6b2,{r:0.5});const W=4.4,D=4.2,H=2.4;
   // 4 paredes de vidro (com vão de porta na frente)
@@ -260,7 +276,7 @@ function glassRoom(x,z,y){const g=new THREE.Group();const glass=new THREE.MeshSt
   for(let i=0;i<5;i++){const a=i/5*Math.PI*2;const c=officeChair();c.position.set(Math.sin(a)*1.35,0,Math.cos(a)*1.35);c.rotation.y=-a;g.add(c);
     const gp=seatedPerson(gr[i]);gp.position.set(Math.sin(a)*1.12,0,Math.cos(a)*1.12);gp.rotation.y=a+Math.PI;g.add(gp);}
   const lb=label("SALA DE REUNIÃO","#2d6a7a");lb.position.set(0,3.0,0);lb.scale.set(2.1,0.42,1);g.add(lb);
-  g.position.set(x,y||0,z);scene.add(g);}
+  g.position.set(x,y||0,z);T.add(g);}
 
 function officeChair(){
   const g=new THREE.Group(); const m=mat(0x2b313b,{r:0.6});
@@ -307,62 +323,13 @@ function workstation(x,z,ps,name,floorY,idx){
   const chair=officeChair(); chair.position.set(0,0,-0.5); ws.add(chair);
   const person=seatedPerson(ps); person.position.set(0,0,-0.24); ws.add(person);
   const lb=label(name); lb.position.set(0,2.15,0); ws.add(lb);
-  ws.position.set(x,floorY||0,z); ws.rotation.y=Math.PI; scene.add(ws);
+  ws.position.set(x,floorY||0,z); ws.rotation.y=Math.PI; T.add(ws);
   return {ws,person,seat:[x,floorY||0,z]};
 }
 
-function buildGround(){
-  // mesas em "ilhas" (pods), como na referência
-  const POS=[
-    [-7.4,2.0],[-5.8,2.0],[-7.4,3.7],[-5.8,3.7],   // ilha 1 (esquerda)
-    [-1.8,4.3],[-0.2,4.3],[-1.8,6.0],[-0.2,6.0],   // ilha 2 (centro)
-    [3.6,2.0],[5.2,2.0],[3.6,3.7],[5.2,3.7],       // ilha 3 (direita)
-    [-8.2,6.0],[6.9,5.8],[2.0,6.6]                 // avulsas
-  ];
-  AGENTS.forEach((a,i)=>{ const q=POS[i]; a.node=workstation(q[0],q[1],a.ps,a.name,0,i); });
-}
 
-function buildMezzanine(){
-  const fy=UP_Y;
-  // quadros + relógio na parede do fundo (vibe escritório)
-  const zwall=-6.82;
-  [[-5.4,0x8a5a38],[-3.6,0x44607a],[-2.0,0x7a5436]].forEach(([fx,fc])=>{scene.add(M(new THREE.BoxGeometry(0.9,0.7,0.05),mat(fc),fx,fy+1.9,zwall,{cast:true}));scene.add(M(new THREE.BoxGeometry(0.76,0.56,0.02),mat(0xd9e2ea),fx,fy+1.9,zwall+0.03));});
-  scene.add(M(new THREE.CylinderGeometry(0.3,0.3,0.05,20),mat(0xf4f4f0),-0.2,fy+2.0,zwall,{rx:Math.PI/2}));
-  scene.add(M(new THREE.BoxGeometry(0.02,0.18,0.02),mat(0x20262e),-0.2,fy+2.07,zwall+0.04));
-  scene.add(M(new THREE.BoxGeometry(0.14,0.02,0.02),mat(0x20262e),-0.15,fy+2.0,zwall+0.04));
-  // --- sala do Diretor (esquerda do mezanino) ---
-  const dx=-4.2, dz=-4.6;
-  const ws=new THREE.Group();
-  ws.add(M(new THREE.BoxGeometry(2.2,0.1,1.1),mat(0x7a5436,{r:0.5}),0,0.76,0,{cast:true,rec:true}));
-  ws.add(M(new THREE.BoxGeometry(2.1,0.6,0.08),mat(0x6b4a30),0,0.4,0.5,{cast:true}));
-  ws.add(M(new THREE.BoxGeometry(0.7,0.42,0.05),mat(0x11151b),0,1.12,-0.3,{cast:true}));
-  ws.add(M(new THREE.PlaneGeometry(0.6,0.34),new THREE.MeshBasicMaterial({color:0x35c988}),0,1.12,-0.272));
-  const chair=officeChair(); chair.scale.setScalar(1.1); chair.position.set(0,0,0.55); ws.add(chair);
-  const dir=seatedPerson(DIRECTOR.ps); dir.position.set(0,0,0.3); dir.rotation.y=Math.PI; ws.add(dir);
-  const lb=label("DIRETOR","#b8893a"); lb.position.set(0,2.25,0); lb.scale.set(1.7,0.42,1); ws.add(lb);
-  ws.position.set(dx,fy,dz); scene.add(ws);
-  DIRECTOR.node={ws,person:dir,seat:[dx,fy,dz]};
-  credenza(dx,dz-1.0,fy); // armário atrás
-  // assistente em pé ao lado do Diretor
-  const asst=makeWalker(P(SKIN[0],HC.brn,'long',0,TOP.wine,0,0,0)); asst.g.position.set(dx+1.7,fy,dz+0.4); asst.g.rotation.y=-0.6; scene.add(asst.g);
-  plant(-8.6,-3.0,fy);
-
-  // --- mesa de reunião aberta (centro) = ponto de encontro "todos" ---
-  const rt=new THREE.Group();
-  rt.add(M(new THREE.CylinderGeometry(1.15,1.15,0.1,28),mat(0xeef1f5,{r:0.5}),0,0.74,0,{cast:true,rec:true}));
-  rt.add(M(new THREE.CylinderGeometry(0.14,0.3,0.72,14),mat(0x3a424e),0,0.37,0));
-  const rtGuests=[P(SKIN[2],HC.blk,'short',1,TOP.blue),P(SKIN[0],HC.bl,'pony',0,TOP.teal)];
-  for(let i=0;i<4;i++){const a=i/4*Math.PI*2;const c=officeChair();c.position.set(Math.sin(a)*1.55,0,Math.cos(a)*1.55);c.rotation.y=-a;rt.add(c);
-    if(i<2){const gp=seatedPerson(rtGuests[i]);gp.position.set(Math.sin(a)*1.3,0,Math.cos(a)*1.3);gp.rotation.y=a+Math.PI;rt.add(gp);}}
-  rt.position.set(0.6,fy,-4.0); scene.add(rt);
-  window.MEETING=[0.6,fy,-4.0];
-
-  // --- sala de reunião de vidro fechada (direita), com reunião acontecendo ---
-  glassRoom(5.6,-4.3,fy);
-}
-
-// ===== motor de caminhada / fluxo de aval =====
-const walkers=[]; const busy={};
+// ===== motor de caminhada
+const walkers=[];
 function makeWalker(ps){
   const g=new THREE.Group();
   const bodyCol=ps.jkt||ps.top; const body=mat(bodyCol,{r:0.7}),pants=mat(PANTS),skin=mat(ps.sk,{r:0.75});
@@ -394,140 +361,8 @@ function updateWalkers(dt){
   }
   for(let i=walkers.length-1;i>=0;i--) if(walkers[i].remove) walkers.splice(i,1);
 }
-const DIR_FRONT=[-4.2,UP_Y,-3.4];
-function stairUp(seat){return [[seat[0],0,seat[2]+0.95],[7.6,0,seat[2]+0.95],[7.6,0,1.0],[7.6,1.8,-0.45],[7.6,UP_Y,-1.95],[4.6,UP_Y,-2.7]];}
-function pathToDirector(seat){return [...stairUp(seat),DIR_FRONT];}
-function setStatus(t){const el=document.getElementById('status');if(!el)return;if(t){el.style.display='block';el.textContent=t;}else el.style.display='none';}
-function avalBubble(pos){const sp=label("✓ APROVADO","#2f8f5f");sp.scale.set(1.3,0.33,1);sp.position.set(pos[0],pos[1]+2.45,pos[2]);scene.add(sp);setTimeout(()=>scene.remove(sp),1700);}
 
-function deliver(id,cb){
-  if(busy[id]){return;} busy[id]=true;
-  const a=AGENTS.find(x=>x.id===id); if(!a){busy[id]=false;return;}
-  a.node.person.visible=false;
-  const wk=makeWalker(a.ps); wk.g.position.set(a.node.seat[0],0,a.node.seat[2]+0.95); scene.add(wk.g);
-  const go=pathToDirector(a.node.seat);
-  const s1=startWalk(wk,go,()=>{
-    setStatus(a.name+" entregou a solicitação — Diretor avaliando…");
-    avalBubble(DIRECTOR.node.seat);
-    setTimeout(()=>{
-      setStatus("Diretor deu o aval ✓ — "+a.name+" voltando à mesa.");
-      const back=go.slice().reverse(); back[back.length-1]=[a.node.seat[0],0,a.node.seat[2]+0.95];
-      s1.remove=true;
-      startWalk(wk,back,()=>{ scene.remove(wk.g); a.node.person.visible=true; busy[id]=false; if(cb){cb();}else{setTimeout(()=>setStatus(null),900);} });
-    },1500);
-  });
-}
-
-function meetingAll(){
-  if(window.__meeting) return; window.__meeting=true;
-  const sb=document.getElementById('sendBtn'),mb=document.getElementById('meetBtn'); if(sb)sb.disabled=true; if(mb)mb.disabled=true;
-  setStatus("Reunião convocada — todos subindo à sala de reunião…");
-  const M0=window.MEETING; const ring=AGENTS.map((a,i)=>{const ang=i/AGENTS.length*Math.PI*2;return [M0[0]+Math.sin(ang)*2.0,UP_Y,M0[2]+Math.cos(ang)*2.0];});
-  const states=[]; let arrived=0, started=0;
-  AGENTS.forEach((a,i)=>setTimeout(()=>{
-    if(busy[a.id]){return;} busy[a.id]=true; a.node.person.visible=false; started++;
-    const wk=makeWalker(a.ps); wk.g.position.set(a.node.seat[0],0,a.node.seat[2]+0.95); scene.add(wk.g);
-    const go=[...stairUp(a.node.seat),[(M0[0]+4.6)/2,UP_Y,-2.7],ring[i]];
-    const st=startWalk(wk,go,()=>{ arrived++; if(arrived>=started && started>=AGENTS.length) holdThenReturn(); });
-    states.push({a,wk,go,st});
-  }, i*170));
-  function holdThenReturn(){
-    setStatus("Reunião em andamento — tarefa complexa tratada por todos.");
-    setTimeout(()=>{
-      setStatus("Reunião encerrada — todos voltando às mesas.");
-      states.forEach(({a,wk,go,st})=>{ const back=go.slice().reverse(); back[back.length-1]=[a.node.seat[0],0,a.node.seat[2]+0.95]; st.remove=true; startWalk(wk,back,()=>{ scene.remove(wk.g); a.node.person.visible=true; busy[a.id]=false; }); });
-      setTimeout(()=>{ window.__meeting=false; if(sb)sb.disabled=false; if(mb)mb.disabled=false; setStatus(null); },5200);
-    },2600);
-  }
-}
-
-// ===== geração de documentos (IA via backend -> arquivo) =====
-// Nesta versão (GitHub Pages), a IA é chamada através do SEU backend (Cloudflare Worker),
-// que guarda a chave de API da Anthropic. Configure a URL do Worker pelo botão ⚙.
-let BACKEND_URL = localStorage.getItem('predio_backend') || '';
-function setBackend(){
-  const v=prompt('Cole a URL do seu backend (Cloudflare Worker), ex.: https://predio-ia.SEU-SUBDOMINIO.workers.dev', BACKEND_URL||'');
-  if(v!==null){ BACKEND_URL=v.trim(); localStorage.setItem('predio_backend',BACKEND_URL); setStatus(BACKEND_URL?'Backend configurado ✓':'Backend removido.'); }
-}
-async function callAI(promptText){
-  if(!BACKEND_URL) throw {message:'Configure o backend no botão ⚙ (URL do seu Worker).'};
-  const res=await fetch(BACKEND_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:promptText})});
-  if(!res.ok){ let t=''; try{t=(await res.json()).error||'';}catch(e){} throw {message:'backend '+res.status+(t?': '+t:'')}; }
-  const data=await res.json();
-  if(data.error) throw {message:data.error};
-  return data.text||'';
-}
-// download direto pelo navegador (não depende do ambiente de artefato)
-function browserSave(filename,data){
-  const blob=(data instanceof Blob)?data:new Blob([data],{type:'application/octet-stream'});
-  const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=filename;
-  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),2500);
-}
-// adaptadores com a mesma interface usada no restante do código
-const SAMPLE = async (promptText)=>({ text: await callAI(promptText) });
-const DL = { save: ({filename,data})=>{ browserSave(filename,data); } };
-
-const DOCTYPES=[
-  {id:'nova',name:'Nova Solicitação'},
-  {id:'etc',name:'ETC — Especificação Técnica de Compra'},
-  {id:'viab',name:'Análise de Viabilidade (técnica/econômica)'},
-  {id:'fin',name:'Análise Financeira'},
-  {id:'inov',name:'Relatório de Projeto de Inovação'},
-  {id:'hist',name:'Histograma de Recursos'},
-  {id:'rel',name:'Relatório (livre)'},
-];
-const FORMATS=[
-  {id:'word',name:'Word (.doc)'},
-  {id:'pdf',name:'PDF (imprimir)'},
-  {id:'xlsx',name:'Excel (.xlsx)'},
-  {id:'pptx',name:'PowerPoint (.pptx)'},
-  {id:'html',name:'HTML'},
-];
-const DOC_STRUCT={
-  nova:"uma Solicitação de Trabalho (nova solicitação) com: 1. Identificação (solicitante, área, data) — deixe como [a preencher]; 2. Objeto da solicitação; 3. Descrição detalhada; 4. Justificativa / necessidade; 5. Prazo desejado; 6. Prioridade; 7. Informações complementares.",
-  etc:"uma Especificação Técnica de Compra (ETC) com seções: 1. Objeto; 2. Escopo de fornecimento; 3. Especificações técnicas; 4. Normas e referências aplicáveis; 5. Condições de fornecimento; 6. Critérios de aceitação e inspeção; 7. Documentação exigida; 8. Prazo e logística; 9. Observações.",
-  viab:"uma Análise de Viabilidade com: 1. Contexto e objetivo; 2. Alternativas avaliadas; 3. Premissas; 4. Análise técnica; 5. Análise econômica (CAPEX, OPEX, payback, VPL/TIR); 6. Riscos; 7. Recomendação.",
-  fin:"uma Análise Financeira com: 1. Objeto; 2. Premissas; 3. Fluxo de caixa projetado (tabela em markdown); 4. Indicadores (VPL, TIR, payback); 5. Análise de sensibilidade; 6. Conclusão.",
-  inov:"um Relatório de Projeto de Inovação com: 1. Objetivo; 2. Escopo; 3. Status e marcos; 4. Resultados e métricas; 5. Riscos e bloqueios; 6. Próximos passos.",
-  hist:"um Histograma de Recursos: uma tabela em markdown de recursos (linhas) por período (colunas) com totais, seguida de um breve texto de leitura.",
-  rel:"um relatório estruturado conforme a solicitação, com título, sumário executivo, seções de desenvolvimento e conclusão.",
-};
-// contexto e perfis configurados do projeto "Logística, Suprimentos e Planejamento Integrado"
-const PROJECT_CONTEXT='Você integra a equipe "Logística, Suprimentos e Planejamento Integrado" (contexto industrial siderúrgico, Usiminas Mecânica), que opera o diligenciamento de compras (RMS, RC, PC, PEP, GAD) com apoio de SAP (MM, FI, CO, PM, Ariba) e Power BI. Todo trabalho passa pela avaliação do Diretor antes de ser considerado final.';
-const AGENT_PROFILE={
-  diretor:'Diretor de Suprimentos/Logística, com metodologia das maiores empresas do setor (Ford, Fiat, WEG, Vale, Usiminas, Ternium): visão estratégica, governança, decisão baseada em dados e postura firme e direta.',
-  suprimentos:'Especialista Sênior em Suprimentos e Supply Chain: diligenciamento (RMS/RC/PC/PEP), SAP MM/Ariba, e análises de estoque, giro/cobertura, ruptura, OTIF, lead time, frete, malha logística e curva ABC/Kraljic; quando couber, estruture a saída em Diagnóstico, Matriz de Riscos e Plano de Ação.',
-  comprador:'Comprador/Procurement: cotação, equalização técnica e comercial, negociação baseada em dados e análise de aquisição em SAP Ariba/MM.',
-  estoque:'Analista de Estoque/Materiais: cadastro e controle de materiais, curva ABC, giro e cobertura, ruptura e inventário em SAP MM.',
-  planejamento:'Engenheiro de Planejamento Sênior: Primavera P6/MS Project, Curva S, EAP/WBS, Análise de Valor Agregado (SPI/CPI/IDP), sequenciamento de montagem eletromecânica e SAP PM.',
-  mrp:'Planejador de Materiais (MRP): cálculo de necessidades, ponto de pedido, lead time e cobertura em SAP MM/PP.',
-  logistica:'Especialista em Logística: malha logística, modais e frete, armazenagem, distribuição e OTIF.',
-  custos:'Engenheiro de Custos/Orçamentista Sênior: SINAPI/SBC/CUB/TCPO, BDI (Acórdão TCU 2622/2013), CAPEX industrial (classes AACE), should-cost, EVM e SAP CO-PC; apresente composições e quantitativos quando aplicável.',
-  financeiro:'Analista Financeiro Sênior/FP&A: DRE, fluxo de caixa, budget vs actual, SAP FI e análise tributária.',
-  contratos:'Analista de Contratos: elaboração e análise de cláusulas, medição, aditivos, SLA e garantias.',
-  solda:'Especialista em Processos de Solda: ETC, relatórios técnicos e viabilidade, com normas (Petrobras, ABNT, NRs, ISO/AWS/ASME) e ensaios (líquido penetrante, raio X, estanqueidade); referências ESAB, Lincoln Electric, Böhler.',
-  qualidade:'Analista de Qualidade: planos de inspeção e ensaios, tratamento de não-conformidades e ISO 9001.',
-  seguranca:'Engenheiro/Analista de Segurança do Trabalho: NRs, análise de risco (APR), PGR e permissões de trabalho, como pré-requisito não negociável.',
-  editor:'Editor e revisor meticuloso: correção gramatical, clareza e fluidez mantendo a voz do autor; em revisões, entregue primeiro o texto revisado e depois a seção "Principais Alterações".',
-  humanizer:'Especialista em humanização de textos em PT-BR: reescreve para soar natural e humano, removendo marcas típicas de IA, sem alterar o sentido.',
-  dados:'Analista de Dados/BI: Power BI e Power Query, dashboards, KPIs e análise estatística aplicada a suprimentos e planejamento.',
-};
-function buildPrompt(agent,docType,desc){
-  const struct=DOC_STRUCT[docType]||DOC_STRUCT.rel;
-  const prof=AGENT_PROFILE[agent.id]||('especialista "'+agent.name+'"');
-  return [
-    PROJECT_CONTEXT,
-    `Seu papel nesta tarefa: ${prof}`,
-    `Produza, em português do Brasil, ${struct}`,
-    `Solicitação recebida: "${desc}".`,
-    `REGRAS:`,
-    `- É um RASCUNHO para validação e aval do Diretor. Comece com a linha: "Status: RASCUNHO — pendente de validação e aval do Diretor".`,
-    `- Atue estritamente dentro da configuração do seu papel e do projeto acima.`,
-    `- NÃO invente números, limites, tolerâncias, prazos, preços ou parâmetros normativos. Onde faltar dado real, escreva [a preencher]; para normas, escreva [norma a confirmar].`,
-    `- Técnico e objetivo, sem texto de enchimento.`,
-    `- Responda APENAS com o documento em Markdown (use #, listas e tabelas em markdown quando útil). Nada fora do documento.`,
-  ].join('\n');
-}
+// ===== exportação (Word/PDF/Excel/PowerPoint/HTML)
 function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s);});}
 function mdInline(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/\*(.+?)\*/g,'<i>$1</i>').replace(/`(.+?)`/g,'<code>$1</code>');}
 function mdToHtml(md){
@@ -579,54 +414,492 @@ async function deliverFile(fmt,title,md){
     }catch(e){ setStatus('PPTX indisponível — gerado como HTML.'); return DL.save({filename:title+'.html',data:full}); }
   }
 }
-let busyGen=false, pendingDoc=null;
-function showDlBtn(){const b=document.getElementById('dlBtn'); if(!b||!pendingDoc)return; b.textContent='⬇ Baixar documento ('+pendingDoc.fmt.toUpperCase()+')'; b.style.display='block';}
-function hideDlBtn(){const b=document.getElementById('dlBtn'); if(b)b.style.display='none';}
-async function doDownload(){ if(!pendingDoc)return; if(!DL){ setStatus('Download só funciona no artefato publicado.'); return; } try{ await deliverFile(pendingDoc.fmt,pendingDoc.title,pendingDoc.md); setStatus('Download iniciado ✓'); }catch(e){ setStatus('Falha no download: '+((e&&(e.message||e.code))||'erro')); } }
-function unlockUI(){ busyGen=false; document.getElementById('sendBtn').disabled=false; }
+
+// ===================================================================== agentes
+// floor: 0 térreo (equipe) · 1 1º andar (jurídico) · 2 cobertura (diretoria). Os ids batem com o worker.js.
+const AGENTS=[
+  {id:"suprimentos",floor:0,name:"Suprimentos",ps:P(SKIN[1],HC.brn,'short',1,TOP.blue,0,0,1)},
+  {id:"comprador",floor:0,name:"Comprador",ps:P(SKIN[0],HC.brn,'short',0,TOP.white,JK.char,TIE.red,0)},
+  {id:"estoque",floor:0,name:"Estoque",ps:P(SKIN[0],HC.bl,'pony',0,TOP.teal,0,0,0)},
+  {id:"planejamento",floor:0,name:"Planejamento",ps:P(SKIN[2],HC.blk,'short',1,TOP.white,0,0,0)},
+  {id:"mrp",floor:0,name:"MRP",ps:P(SKIN[1],HC.gry,'bald',0,TOP.grey,0,0,0)},
+  {id:"logistica",floor:0,name:"Logística",ps:P(SKIN[3],HC.blk,'short',1,TOP.must,0,0,0)},
+  {id:"custos",floor:0,name:"Custos",ps:P(SKIN[1],HC.au,'long',0,TOP.lav,0,0,0)},
+  {id:"financeiro",floor:0,name:"Financeiro",ps:P(SKIN[2],HC.gry,'short',0,TOP.white,JK.navy,TIE.navy,0)},
+  {id:"contratos",floor:0,name:"Contratos",ps:P(SKIN[0],HC.blk,'short',0,TOP.blue2,0,0,1)},
+  {id:"solda",floor:0,name:"Solda",ps:P(SKIN[3],HC.blk,'short',1,TOP.salmon,0,0,0)},
+  {id:"qualidade",floor:0,name:"Qualidade",ps:P(SKIN[0],HC.brn,'pony',0,TOP.wine,0,0,0)},
+  {id:"seguranca",floor:0,name:"Segurança",ps:P(SKIN[2],HC.gry,'short',0,TOP.blue,0,0,0)},
+  {id:"editor",floor:0,name:"Editor",ps:P(SKIN[1],HC.brn,'short',1,TOP.white,0,0,0)},
+  {id:"humanizer",floor:0,name:"Humanizer",ps:P(SKIN[0],HC.blk,'long',0,TOP.must,0,0,0)},
+  {id:"dados",floor:0,name:"Dados",ps:P(SKIN[2],HC.blk,'short',0,TOP.green,0,0,1)},
+  {id:"coord_juridico",floor:1,name:"Coordenador Jurídico",short:"COORD. JURÍDICO",ps:P(SKIN[2],HC.gry,'short',1,TOP.white,JK.navy,TIE.grn,0)},
+  {id:"adv_contratual",floor:1,name:"Adv. Contratual",short:"Contratual",ps:P(SKIN[0],HC.brn,'long',0,TOP.white,JK.char,0,0)},
+  {id:"adv_trabalhista",floor:1,name:"Adv. Trabalhista",short:"Trabalhista",ps:P(SKIN[1],HC.blk,'short',0,TOP.blue,JK.grey,TIE.navy,0)},
+  {id:"adv_tributario",floor:1,name:"Adv. Tributário",short:"Tributário",ps:P(SKIN[3],HC.blk,'short',1,TOP.white,JK.navy,TIE.red,0)},
+  {id:"adv_societario",floor:1,name:"Adv. Societário & Compliance",short:"Societário",ps:P(SKIN[0],HC.au,'pony',0,TOP.lav,JK.char,0,0)},
+  {id:"adv_ambiental",floor:1,name:"Adv. Ambiental",short:"Ambiental",ps:P(SKIN[2],HC.brn,'short',0,TOP.green,0,0,0)},
+  {id:"diretor",floor:2,name:"Diretor",ps:P(SKIN[1],HC.gry,'short',0,TOP.white,JK.char,TIE.red,0)},
+];
+const byId=Object.fromEntries(AGENTS.map(a=>[a.id,a]));
+const FLOOR_NAMES=['Térreo · Equipe','1º andar · Jurídico','Cobertura · Diretoria'];
+const DOCTYPES=[
+  {id:'nova',name:'Nova Solicitação'},
+  {id:'etc',name:'ETC — Especificação Técnica de Compra'},
+  {id:'viab',name:'Análise de Viabilidade'},
+  {id:'fin',name:'Análise Financeira'},
+  {id:'inov',name:'Relatório de Inovação'},
+  {id:'hist',name:'Histograma de Recursos'},
+  {id:'parecer',name:'Parecer Jurídico'},
+  {id:'minuta',name:'Minuta (contrato/aditivo)'},
+  {id:'rel',name:'Relatório (livre)'},
+];
+const FORMATS=[{id:'word',name:'Word (.doc)'},{id:'pdf',name:'PDF (imprimir)'},{id:'xlsx',name:'Excel (.xlsx)'},{id:'pptx',name:'PowerPoint (.pptx)'},{id:'html',name:'HTML'}];
+
+// ===================================================================== cena
+const FH=3.6;                       // altura de cada andar
+const ELEV_IN=[8.0,-5.4], ELEV_OUT=[8.0,-4.2];
+let renderer, scene, camera, controls, clock;
+const floorGroups=[]; let T;        // T = andar em construção
+let viewFloor=0, camShift=0, camShiftTarget=0;
+
+function init(){
+  clock=new THREE.Clock();
+  renderer=new THREE.WebGLRenderer({antialias:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+  renderer.setSize(innerWidth,innerHeight);
+  renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+  renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.12;
+  app.appendChild(renderer.domElement);
+  scene=new THREE.Scene(); scene.background=new THREE.Color(0xdfe7ee);
+
+  const d=8.2, a=innerWidth/innerHeight;
+  camera=new THREE.OrthographicCamera(-d*a,d*a,d,-d,0.1,260);
+  camera.position.set(13,15,16);
+  controls=new OrbitControls(camera,renderer.domElement);
+  controls.target.set(0,1.6,1.0);
+  controls.enableDamping=true; controls.dampingFactor=0.08;
+  controls.maxPolarAngle=Math.PI/2.1; controls.minZoom=0.5; controls.maxZoom=3;
+  controls.update();
+
+  scene.add(new THREE.HemisphereLight(0xffffff,0x9aa2ac,1.2));
+  scene.add(new THREE.AmbientLight(0xffffff,0.32));
+  const sun=new THREE.DirectionalLight(0xfff3df,1.3);
+  sun.position.set(10,26,12); sun.target.position.set(0,3,0); scene.add(sun.target);
+  sun.castShadow=true; sun.shadow.mapSize.set(2048,2048);
+  const s=20; Object.assign(sun.shadow.camera,{left:-s,right:s,top:s,bottom:-s,near:1,far:80}); sun.shadow.bias=-0.0004;
+  scene.add(sun);
+
+  for(let i=0;i<3;i++){ const g=new THREE.Group(); g.position.y=i*FH; scene.add(g); floorGroups.push(g); }
+  T=floorGroups[0]; floorShell(0,0x7f8a97); buildTerreo();
+  T=floorGroups[1]; floorShell(1,0x8a7a66); buildJuridico();
+  T=floorGroups[2]; floorShell(2,0x9a8f80); buildCobertura();
+  setFloor(0);
+  addEventListener('resize',onResize);
+  animate();
+}
+
+// placa larga (o label() original é de largura fixa)
+function sign(text,color,h){
+  const c=document.createElement('canvas'), g=c.getContext('2d'); g.font='bold 30px Verdana';
+  const w=Math.ceil(g.measureText(text).width)+56; c.width=w; c.height=64;
+  g.fillStyle=color||'#3A5200'; roundRect(g,4,6,w-8,52,12); g.fill();
+  g.fillStyle='#fff'; g.font='bold 30px Verdana'; g.textAlign='center'; g.textBaseline='middle'; g.fillText(text,w/2,33);
+  const tex=new THREE.CanvasTexture(c); tex.anisotropy=4; tex.colorSpace=THREE.SRGBColorSpace;
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,depthTest:false,depthWrite:false,toneMapped:false}));
+  const H=h||0.5; sp.scale.set(H*w/64,H,1); sp.renderOrder=10; return sp;
+}
+
+function floorShell(i,floorCol){
+  const wm=mat(0xe9eef3,{r:0.95});
+  T.add(M(new THREE.BoxGeometry(19,0.4,14.8),mat(floorCol,{r:0.96}),0,-0.2,0.25,{rec:true}));
+  if(i===0){ const grid=new THREE.GridHelper(19,19,0x93a0ad,0x93a0ad); grid.position.set(0,0.01,0.25); grid.material.opacity=0.22; grid.material.transparent=true; T.add(grid); }
+  T.add(M(new THREE.BoxGeometry(19,3.6,0.3),wm,0,1.6,-7,{rec:true}));
+  T.add(M(new THREE.BoxGeometry(0.3,3.6,14.8),wm,-9.5,1.6,0.25,{rec:true}));
+  T.add(M(new THREE.BoxGeometry(19,0.22,0.34),mat(0xb3bcc6),0,0.11,-6.86));
+  const win=mat(0xbfe0f3,{e:0x6fa6cd,ei:0.3,r:0.3});
+  for(let z=-4;z<=5;z+=3) T.add(M(new THREE.BoxGeometry(0.06,1.7,2.0),win,-9.33,1.9,z));
+  // borda da laje (dá leitura de prédio entre os andares)
+  T.add(M(new THREE.BoxGeometry(19.1,0.42,0.1),mat(0x5f6b79),0,-0.2,7.68));
+  T.add(M(new THREE.BoxGeometry(0.1,0.42,14.9),mat(0x5f6b79),9.55,-0.2,0.25));
+  const lp=new THREE.MeshBasicMaterial({color:0xfffaf0});
+  for(let x=-5;x<=5;x+=3.3)for(let z=1;z<=6;z+=2.5) T.add(M(new THREE.PlaneGeometry(1.8,0.9),lp,x,3.35,z,{rx:Math.PI/2}));
+  elevatorCore(i);
+  const sg=sign(FLOOR_NAMES[i].toUpperCase(),'#5F8A00',0.5); sg.position.set(1.8,3.05,-6.7); T.add(sg);
+}
+
+function elevatorCore(i){
+  const g=new THREE.Group(), core=mat(0xc9d1d9,{r:0.7}), steel=mat(0xa7b2bd,{r:0.35,m:0.4});
+  g.add(M(new THREE.BoxGeometry(2.4,3.4,1.8),core,0,1.5,0,{cast:true,rec:true}));
+  [-0.29,0.29].forEach(x=>g.add(M(new THREE.BoxGeometry(0.56,2.2,0.04),steel,x,1.1,0.92)));
+  g.add(M(new THREE.BoxGeometry(1.36,0.1,0.06),mat(0x5f6b79),0,2.26,0.92));
+  g.add(M(new THREE.BoxGeometry(0.5,0.16,0.03),mat(0x84bd00,{e:0x84bd00,ei:0.6}),0,2.5,0.93));
+  const lb=label(['TÉRREO','1º ANDAR','COBERTURA'][i],'#5f6b79'); lb.scale.set(1.3,0.32,1); lb.position.set(0,3.0,1.0); g.add(lb);
+  g.position.set(8.0,0,-6.0); T.add(g);
+}
+
+// sala privativa com divisórias de vidro (Diretor e Coordenador Jurídico); pessoa voltada para a frente (+z)
+function privateOffice(x,z,ps,title,color){
+  const g=new THREE.Group(), W=4.6, D=3.8, H=2.5;
+  const glass=new THREE.MeshStandardMaterial({color:0xcfe6f2,transparent:true,opacity:0.18,roughness:0.08,metalness:0.1}), frame=mat(0x9aa6b2,{r:0.5});
+  g.add(M(new THREE.BoxGeometry(0.05,H,D),glass,W/2,H/2,0));
+  g.add(M(new THREE.BoxGeometry(0.05,H,D),glass,-W/2,H/2,0));
+  g.add(M(new THREE.BoxGeometry(W,H,0.05),glass,0,H/2,-D/2));
+  g.add(M(new THREE.BoxGeometry(W*0.36,H,0.05),glass,-W*0.32,H/2,D/2));
+  g.add(M(new THREE.BoxGeometry(W*0.36,H,0.05),glass,W*0.32,H/2,D/2));
+  g.add(M(new THREE.BoxGeometry(0.08,0.08,D),frame,W/2,H,0)); g.add(M(new THREE.BoxGeometry(W,0.08,0.08),frame,0,H,D/2));
+  g.add(M(new THREE.BoxGeometry(W-0.2,0.02,D-0.2),mat(0x6d5a48,{r:0.9}),0,0.01,0)); // tapete
+  const desk=new THREE.Group();
+  desk.add(M(new THREE.BoxGeometry(2.2,0.1,1.1),mat(0x7a5436,{r:0.5}),0,0.76,0,{cast:true,rec:true}));
+  desk.add(M(new THREE.BoxGeometry(2.1,0.6,0.08),mat(0x6b4a30),0,0.4,0.5,{cast:true}));
+  desk.add(M(new THREE.BoxGeometry(0.7,0.42,0.05),mat(0x11151b),0,1.12,0.22,{cast:true}));
+  desk.add(M(new THREE.PlaneGeometry(0.6,0.34),new THREE.MeshBasicMaterial({color:0x35c988}),0,1.12,0.19,{ry:Math.PI}));
+  desk.add(M(new THREE.BoxGeometry(0.3,0.04,0.22),mat(0xf4f1e6),-0.65,0.82,0.1));
+  const ch=officeChair(); ch.scale.setScalar(1.1); ch.position.set(0,0,-0.85); desk.add(ch);
+  const person=seatedPerson(ps); person.position.set(0,0,-0.6); desk.add(person);
+  desk.position.set(0,0,-0.2); g.add(desk);
+  g.add(M(new THREE.BoxGeometry(2.4,0.9,0.5),mat(0x6b4a30,{r:0.6}),0,0.45,-D/2+0.35,{cast:true}));
+  const lb=sign(title,color,0.42); lb.position.set(0,2.95,0); g.add(lb);
+  g.position.set(x,0,z); T.add(g);
+  return {ws:g,person,seat:[x,0,z]};
+}
+
+function bookshelf(x,z){
+  const g=new THREE.Group(), wood=mat(0x5a3e28,{r:0.7});
+  g.add(M(new THREE.BoxGeometry(1.8,2.3,0.42),wood,0,1.15,0,{cast:true}));
+  const cols=[0x7a2e2e,0x27314a,0x2d6a4f,0x8a6a2a,0x4a3a5a,0x9c5361];
+  for(let r=0;r<4;r++){ let bx=-0.78;
+    while(bx<0.74){ const w=0.06+Math.random()*0.06, h=0.32+Math.random()*0.12;
+      g.add(M(new THREE.BoxGeometry(w,h,0.28),mat(cols[(Math.random()*cols.length)|0],{r:0.8}),bx+w/2,0.2+r*0.55+h/2,0.08)); bx+=w+0.01; } }
+  g.position.set(x,0,z); T.add(g);
+}
+function roundTable(x,z,guests){
+  const rt=new THREE.Group();
+  rt.add(M(new THREE.CylinderGeometry(1.0,1.0,0.1,28),mat(0xeef1f5,{r:0.5}),0,0.74,0,{cast:true,rec:true}));
+  rt.add(M(new THREE.CylinderGeometry(0.14,0.3,0.72,14),mat(0x3a424e),0,0.37,0));
+  for(let i=0;i<4;i++){const a=i/4*Math.PI*2+Math.PI/4;const c=officeChair();c.position.set(Math.sin(a)*1.4,0,Math.cos(a)*1.4);c.rotation.y=a+Math.PI;rt.add(c);
+    if(guests&&guests[i]){const gp=seatedPerson(guests[i]);gp.position.set(Math.sin(a)*1.15,0,Math.cos(a)*1.15);gp.rotation.y=a+Math.PI;rt.add(gp);}}
+  rt.position.set(x,0,z); T.add(rt);
+}
+
+// ---- Térreo: equipe de Logística, Suprimentos & Planejamento
+const MEETING0=[1.0,-4.2];
+function buildTerreo(){
+  const POS=[[-7.4,2.0],[-5.8,2.0],[-7.4,3.7],[-5.8,3.7],[-1.8,4.3],[-0.2,4.3],[-1.8,6.0],[-0.2,6.0],[3.6,2.0],[5.2,2.0],[3.6,3.7],[5.2,3.7],[-8.2,6.0],[6.9,5.8],[2.0,6.6]];
+  AGENTS.filter(a=>a.floor===0).forEach((a,i)=>{ const q=POS[i]; a.node=workstation(q[0],q[1],a.ps,a.name,0,i);
+    a.out=[[q[0],q[1]+0.95],[7.6,q[1]+0.95],[7.6,-1.8]]; });
+  coffeeStation(-3.4,0.1); cooler(-2.1,0.1); stool(-3.9,0.95); stool(-2.9,0.95); lounge(-4.7,0.7,0,0.25);
+  const relax=seatedPerson(P(SKIN[3],HC.blk,'short',1,TOP.green)); relax.position.set(-4.7,0,0.7); relax.rotation.y=0.25; T.add(relax);
+  centralCounter(0.8,-0.7);
+  glassRoom(-6.5,-4.3,0);
+  // mesa de reunião aberta = ponto de encontro "Reunião"
+  const rt=new THREE.Group();
+  rt.add(M(new THREE.CylinderGeometry(1.15,1.15,0.1,28),mat(0xeef1f5,{r:0.5}),0,0.74,0,{cast:true,rec:true}));
+  rt.add(M(new THREE.CylinderGeometry(0.14,0.3,0.72,14),mat(0x3a424e),0,0.37,0));
+  rt.position.set(MEETING0[0],0,MEETING0[1]); T.add(rt);
+  plant(8.7,6.7); plant(-8.7,6.6); plant(6.4,-0.2); bin(-8.7,-0.2); plant(4.6,-6.4);
+}
+
+// ---- 1º andar: Setor Jurídico
+const COORD_FRONT=[-5.6,-3.0];
+function buildJuridico(){
+  const c=byId.coord_juridico;
+  c.node=privateOffice(-5.6,-4.3,c.ps,'COORDENADOR JURÍDICO','#3A5200');
+  c.out=[COORD_FRONT,[-5.6,-1.7],[-3.0,-1.7]];
+  const POS=[[-1.6,2.2],[0.0,2.2],[-1.6,3.9],[0.0,3.9],[3.6,2.2]];
+  AGENTS.filter(a=>a.floor===1&&a.id!=='coord_juridico').forEach((a,i)=>{ const q=POS[i];
+    a.node=workstation(q[0],q[1],a.ps,a.short,0,i+3);
+    a.out=[[q[0],q[1]+0.95],[q[0]<2?-3.0:5.4,q[1]+0.95],[q[0]<2?-3.0:5.4,-1.7]]; });
+  [-1.6,0.4,2.4,4.4].forEach(x=>bookshelf(x,-6.55));
+  roundTable(1.2,-3.9,[P(SKIN[1],HC.blk,'long',0,TOP.salmon,JK.char),null,P(SKIN[0],HC.gry,'short',0,TOP.white,JK.navy,TIE.red),null]);
+  const lb=sign('SALA DE PARECERES','#2d6a7a',0.38); lb.position.set(1.2,2.4,-3.9); T.add(lb);
+  plant(-8.6,6.6); plant(8.7,6.7); cooler(-8.7,1.0); plant(6.3,-1.0); bin(2.0,0.2);
+  planterBox(-4.0,7.2,0,3.0); planterBox(3.0,7.2,0,3.0);
+}
+
+// ---- Cobertura: Diretoria
+const DIR_FRONT=[-5.6,-3.0];
+function buildCobertura(){
+  const d=byId.diretor;
+  d.node=privateOffice(-5.6,-4.3,d.ps,'DIRETOR','#8A6420');
+  d.out=[DIR_FRONT,[-5.6,-1.7],[-3.0,-1.7]];
+  const asst=makeWalker(P(SKIN[0],HC.brn,'long',0,TOP.wine,0,0,0)); asst.g.position.set(-2.6,0,-2.3); asst.g.rotation.y=-2.2; T.add(asst.g);
+  glassRoom(2.6,-4.3,0);
+  lounge(-5.5,3.2,0,0.6); lounge(-3.6,4.2,0,-0.3); lounge(-6.0,5.0,0,1.4);
+  T.add(M(new THREE.CylinderGeometry(0.55,0.55,0.42,20),mat(0x7a5436,{r:0.5}),-4.9,0.21,4.3,{cast:true}));
+  coffeeStation(4.6,1.6); stool(4.2,2.4); stool(5.0,2.4);
+  for(const px of [-6.6,-3.0,0.6,4.2]) planterBox(px,7.2,0,3.2);
+  plant(-8.6,-1.2); plant(8.7,6.7); plant(-8.7,6.6); plant(6.6,-1.0);
+}
+
+// ===================================================================== andares (elevador da interface)
+function setFloor(n){
+  viewFloor=n; camShiftTarget=n*FH;
+  // andares acima ficam ocultos; nos de baixo, as placas somem para não atravessar a laje
+  floorGroups.forEach((g,i)=>{ g.visible=i<=n; g.traverse(o=>{ if(o.isSprite) o.visible=i===n; }); });
+  document.querySelectorAll('.elev button').forEach(b=>b.classList.toggle('on',+b.dataset.floor===n));
+}
+function onResize(){const a=innerWidth/innerHeight,d=8.2;camera.left=-d*a;camera.right=d*a;camera.top=d;camera.bottom=-d;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);}
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=Math.min(clock.getDelta(),0.05);
+  const step=(camShiftTarget-camShift)*Math.min(1,dt*5);
+  if(Math.abs(step)>1e-5){ camShift+=step; controls.target.y+=step; camera.position.y+=step; }
+  updateWalkers(dt); controls.update(); renderer.render(scene,camera);
+}
+
+// ===================================================================== movimentação (entrega de documentos)
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const busy={};
+function walkTo(wk,pts){
+  return new Promise(res=>{
+    const s=startWalk(wk,[[wk.g.position.x,0,wk.g.position.z],...pts.map(p=>[p[0],0,p[1]])],()=>{s.remove=true;res();});
+  });
+}
+// segs: [{f:andar, pts:[[x,z],...]}]; entre segmentos o andante pega o elevador
+async function play(wk,segs){
+  for(let i=0;i<segs.length;i++){
+    const s=segs[i];
+    if(i>0){ wk.g.visible=false; setFloor(s.f); await sleep(1100);
+      floorGroups[s.f].add(wk.g); wk.g.position.set(ELEV_IN[0],0,ELEV_IN[1]); wk.g.visible=true; }
+    await walkTo(wk,s.pts);
+  }
+}
+function bubble(agentId,text,color){
+  const a=byId[agentId]; if(!a||!a.node) return;
+  const sp=sign(text,color,0.42); const p=a.node.seat; sp.position.set(p[0],3.35,p[2]);
+  floorGroups[a.floor].add(sp); setTimeout(()=>floorGroups[a.floor].remove(sp),2600);
+}
+function routeTo(a,dest){
+  const seg0=a.out.slice();
+  if(dest==='coord') return [{f:1,pts:[...seg0,[-5.6,-1.7],COORD_FRONT]}];
+  return [{f:a.floor,pts:[...seg0,[ELEV_OUT[0],a.out[a.out.length-1][1]],ELEV_OUT,ELEV_IN]},{f:2,pts:[ELEV_IN,ELEV_OUT,[8.0,-1.7],[-5.6,-1.7],DIR_FRONT]}];
+}
+// leva o documento do agente até o Coordenador Jurídico ou o Diretor, e volta à mesa
+async function carry(agentId,dest,msg){
+  const a=byId[agentId];
+  if(!a||!a.node||a.floor===2){ setFloor(2); bubble('diretor','📄 NOVO DOCUMENTO','#2F6F8A'); return; }
+  if(busy[agentId]) return; busy[agentId]=true;
+  try{
+    setFloor(a.floor);
+    a.node.person.visible=false;
+    const wk=makeWalker(a.ps); floorGroups[a.floor].add(wk.g); wk.g.position.set(a.out[0][0],0,a.out[0][1]);
+    const segs=routeTo(a,dest);
+    await play(wk,segs);
+    bubble(dest==='coord'?'coord_juridico':'diretor','📄 RECEBIDO','#2F6F8A');
+    if(msg) setStatus(msg);
+    await sleep(1600);
+    const back=segs.slice().reverse().map(s=>({f:s.f,pts:s.pts.slice().reverse()}));
+    await play(wk,back);
+    wk.g.parent&&wk.g.parent.remove(wk.g); a.node.person.visible=true;
+  } finally { busy[agentId]=false; }
+}
+
+function meetingAll(){
+  if(window.__meeting) return; window.__meeting=true; setFloor(0);
+  const team=AGENTS.filter(a=>a.floor===0&&!busy[a.id]);
+  const mb=document.getElementById('meetBtn'); mb.disabled=true;
+  setStatus('Reunião convocada — equipe indo à mesa de reunião…');
+  let done=0;
+  team.forEach((a,i)=>setTimeout(async()=>{
+    busy[a.id]=true; a.node.person.visible=false;
+    const wk=makeWalker(a.ps); floorGroups[0].add(wk.g); wk.g.position.set(a.out[0][0],0,a.out[0][1]);
+    const ang=i/team.length*Math.PI*2, ring=[MEETING0[0]+Math.sin(ang)*2.0,MEETING0[1]+Math.cos(ang)*2.0];
+    const pts=[...a.out,[ring[0],-1.8],ring];
+    await walkTo(wk,pts); wk.g.rotation.y=Math.atan2(MEETING0[0]-ring[0],MEETING0[1]-ring[1]);
+    if(++done===team.length){ setStatus('Reunião em andamento.'); }
+    await sleep(2600+(team.length-i)*170);
+    await walkTo(wk,pts.slice().reverse());
+    floorGroups[0].remove(wk.g); a.node.person.visible=true; busy[a.id]=false;
+    if(--done===0){ window.__meeting=false; mb.disabled=false; setStatus('Reunião encerrada.'); setTimeout(()=>setStatus(null),2000); }
+  },i*170));
+}
+
+let statusTimer;
+function setStatus(t,ms){
+  const el=document.getElementById('status'); clearTimeout(statusTimer);
+  if(t){ el.style.display='block'; el.textContent=t; if(ms) statusTimer=setTimeout(()=>setStatus(null),ms); } else el.style.display='none';
+}
+
+// ===================================================================== backend (Worker)
+const API={
+  base:(localStorage.getItem('predio_backend')||DEFAULT_BACKEND||'').replace(/\/+$/,''),
+  token:localStorage.getItem('predio_token')||'',
+  name:localStorage.getItem('predio_name')||'',
+};
+async function api(method,path,body){
+  if(!API.base) throw new Error('Informe a URL do servidor (Worker) na tela de login.');
+  const r=await fetch(API.base+path,{method,headers:{'Content-Type':'application/json',...(API.token?{Authorization:'Bearer '+API.token}:{})},body:body?JSON.stringify(body):undefined});
+  let j={}; try{ j=await r.json(); }catch(e){}
+  if(r.status===401&&path!=='/api/login'){ logout('Sessão expirada. Entre novamente.'); }
+  if(!r.ok) throw new Error(j.error||('Erro '+r.status));
+  return j;
+}
+function showLogin(msg){
+  document.getElementById('login').hidden=false;
+  document.getElementById('lErr').textContent=msg||'';
+  document.getElementById('lBackend').value=API.base;
+  if(!API.base) document.getElementById('lSrv').open=true;
+  setTimeout(()=>document.getElementById('lUser').focus(),50);
+}
+function logout(msg){
+  API.token=''; localStorage.removeItem('predio_token'); localStorage.removeItem('predio_name');
+  clearInterval(pollTimer); DOCS=[]; renderDocs(); showLogin(msg);
+}
+async function doLogin(ev){
+  ev.preventDefault();
+  const btn=document.getElementById('lBtn'), err=document.getElementById('lErr');
+  const b=document.getElementById('lBackend').value.trim().replace(/\/+$/,'');
+  if(b){ API.base=b; localStorage.setItem('predio_backend',b); }
+  btn.disabled=true; err.textContent='';
+  try{
+    const j=await api('POST','/api/login',{user:document.getElementById('lUser').value,pass:document.getElementById('lPass').value});
+    API.token=j.token; API.name=j.name;
+    localStorage.setItem('predio_token',j.token); localStorage.setItem('predio_name',j.name);
+    document.getElementById('lPass').value='';
+    enter();
+  }catch(e){ err.textContent=e.message; }
+  finally{ btn.disabled=false; }
+}
+async function enter(){
+  document.getElementById('login').hidden=true;
+  document.getElementById('whoName').textContent=API.name||'—';
+  await refreshDocs();
+  clearInterval(pollTimer); pollTimer=setInterval(refreshDocs,30000);
+}
+
+// ===================================================================== documentos
+let DOCS=[], pollTimer, filter='pend', current=null;
+const STATUS={
+  pendente_juridico:'Aguardando Jurídico', pendente_diretor:'Aguardando Diretor', aprovado:'Aprovado', devolvido:'Devolvido',
+};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtDate=iso=>{ try{ return new Date(iso).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}); }catch(e){ return iso; } };
+const agentName=id=>(byId[id]&&byId[id].name)||id;
+
+async function refreshDocs(){
+  if(!API.token) return;
+  try{ DOCS=(await api('GET','/api/docs')).docs||[]; renderDocs(); }catch(e){ setStatus('Não consegui atualizar os documentos: '+e.message,5000); }
+}
+function renderDocs(){
+  const nJ=DOCS.filter(d=>d.status==='pendente_juridico').length, nD=DOCS.filter(d=>d.status==='pendente_diretor').length;
+  const setCnt=(id,n)=>{const el=document.getElementById(id); el.textContent=n; el.hidden=!n;};
+  setCnt('cnt1',nJ); setCnt('cnt2',nD); setCnt('cntAll',nJ+nD);
+  const list=DOCS.filter(d=>filter==='all'||(filter==='pend'?d.status.startsWith('pendente'):d.status===filter));
+  const el=document.getElementById('dlist');
+  if(!list.length){ el.innerHTML='<div class="empty">Nenhum documento aqui.</div>'; return; }
+  el.innerHTML=list.map(d=>`<button class="ditem" data-id="${esc(d.id)}"><b>${esc(d.title)}</b>
+    <span class="pill p-${esc(d.status)}">${esc(STATUS[d.status]||d.status)}</span>
+    <span class="meta">${esc(agentName(d.agent))} · por ${esc(d.createdBy)} · ${esc(fmtDate(d.createdAt))}</span></button>`).join('');
+}
+async function openDoc(id){
+  try{ current=(await api('GET','/api/docs/'+encodeURIComponent(id))).doc; }catch(e){ setStatus(e.message,5000); return; }
+  renderViewer(); document.getElementById('modal').classList.add('open');
+}
+function renderViewer(){
+  const d=current;
+  document.getElementById('vTitle').textContent=d.title;
+  document.getElementById('vMeta').innerHTML=`<span class="pill p-${esc(d.status)}">${esc(STATUS[d.status]||d.status)}</span>${esc(agentName(d.agent))} · por ${esc(d.createdBy)} · ${esc(fmtDate(d.createdAt))}`;
+  const ACT={generate:'gerou',validate:'validou (Jurídico)',approve:'deu o aval',return:'devolveu'};
+  document.getElementById('vBody').innerHTML=
+    (d.truncated?'<div class="warnbox">A resposta da IA foi cortada por tamanho. Confira o final do documento.</div>':'')+
+    mdToHtml(finalMd(d))+
+    '<div class="hist"><b>Histórico</b>'+d.history.map(h=>`<div>${esc(fmtDate(h.at))} — ${esc(h.by)} ${esc(ACT[h.action]||h.action)}${h.note?': “'+esc(h.note)+'”':''}</div>`).join('')+'</div>';
+  const f=document.getElementById('vFoot'); f.innerHTML='';
+  const add=(html)=>{f.insertAdjacentHTML('beforeend',html);};
+  if(d.status==='pendente_juridico') add('<button class="btn warn" data-act="validate">Validar (Coordenador Jurídico)</button>');
+  if(d.status==='pendente_diretor') add('<button class="btn" data-act="approve">Dar aval (Diretor)</button>');
+  if(d.status.startsWith('pendente')) add('<button class="btn crit" data-act="return">Devolver com observação</button>');
+  add('<span class="grow"></span>');
+  if(d.status==='aprovado'){
+    add('<select id="fmtSel" aria-label="Formato">'+FORMATS.map(x=>`<option value="${x.id}">${x.name}</option>`).join('')+'</select><button class="btn info" data-act="download">Baixar</button>');
+  } else add('<span class="meta">Download liberado após o aval do Diretor.</span>');
+}
+// no arquivo aprovado, a linha de RASCUNHO vira o registro do aval
+function finalMd(d){
+  if(d.status!=='aprovado') return d.md;
+  const stamp=`Status: APROVADO — aval de ${d.approvedBy} em ${fmtDate(d.approvedAt)} (registrado no portal)`;
+  return /^.*Status:\s*RASCUNHO.*$/m.test(d.md) ? d.md.replace(/^.*Status:\s*RASCUNHO.*$/m,stamp) : stamp+'\n\n'+d.md;
+}
+async function act(action){
+  const d=current; let note='';
+  if(action==='download'){ try{ await deliverFile(document.getElementById('fmtSel').value,d.title,finalMd(d)); setStatus('Download iniciado ✓',3000); }catch(e){ setStatus('Falha no download: '+(e.message||e),5000); } return; }
+  if(action==='return'){ note=prompt('Observação para quem vai refazer (obrigatória):',''); if(!note||!note.trim()) return; }
+  const btns=document.querySelectorAll('#vFoot button'); btns.forEach(b=>b.disabled=true);
+  try{
+    current=(await api('POST',`/api/docs/${encodeURIComponent(d.id)}/${action}`,{note})).doc;
+    renderViewer(); await refreshDocs();
+    if(action==='approve'){ setFloor(2); bubble('diretor','✓ APROVADO','#2F8F5F'); setStatus('Aval registrado ✓ — download liberado.',4000); }
+    if(action==='return'){ const who=d.status==='pendente_juridico'?'coord_juridico':'diretor'; setFloor(byId[who].floor); bubble(who,'↩ DEVOLVIDO','#C0392B'); setStatus('Documento devolvido.',4000); }
+    if(action==='validate'){ setFloor(1); bubble('coord_juridico','✓ VALIDADO','#2F8F5F'); closeViewer();
+      carry('coord_juridico','diretor','Coordenador Jurídico entregou o parecer ao Diretor — aguardando aval.'); }
+  }catch(e){ setStatus(e.message,5000); btns.forEach(b=>b.disabled=false); }
+}
+function closeViewer(){ document.getElementById('modal').classList.remove('open'); current=null; }
+
+let busyGen=false;
 async function generateWork(){
   if(busyGen) return;
-  const agent=AGENTS.find(a=>a.id===document.getElementById('agentSel').value);
-  const docType=document.getElementById('docSel').value, fmt=document.getElementById('fmtSel').value;
+  const agent=byId[document.getElementById('agentSel').value];
+  const docType=document.getElementById('docSel').value;
   const desc=document.getElementById('taskTitle').value.trim();
-  if(!desc){ setStatus('Descreva a solicitação primeiro.'); return; }
-  hideDlBtn(); pendingDoc=null;
-  busyGen=true; document.getElementById('sendBtn').disabled=true;
-  // 1) GERAR o documento primeiro
-  setStatus(agent.name+' gerando o documento…');
-  if(!SAMPLE){ setStatus('A geração por IA só funciona no artefato publicado — abra o link do artefato para usar o campo.'); unlockUI(); return; }
-  let text;
-  try{ const r=await SAMPLE(buildPrompt(agent,docType,desc),{modelTier:'default'}); text=r.text; }
-  catch(e){ setStatus('Não consegui gerar: '+((e&&(e.message||e.code))||'erro')); unlockUI(); return; }
-  const title=((docType.toUpperCase())+' - '+desc.slice(0,42)).replace(/[\\/:*?"<>|]/g,' ').trim()||'Documento';
-  pendingDoc={fmt,title,md:text};
-  // 2) agora leva ao Diretor para VALIDAÇÃO
-  setStatus('Documento pronto — '+agent.name+' levando ao Diretor para validação…');
-  const safety=setTimeout(()=>{ unlockUI(); showDlBtn(); },30000);
-  try{ deliver(agent.id, ()=>{ clearTimeout(safety); setStatus('Validado pelo Diretor ✓ — documento pronto para download.'); showDlBtn(); unlockUI(); }); }
-  catch(e){ clearTimeout(safety); setStatus('Documento pronto para download.'); showDlBtn(); unlockUI(); }
+  if(!desc){ setStatus('Descreva a solicitação primeiro.',3000); document.getElementById('taskTitle').focus(); return; }
+  busyGen=true; const sb=document.getElementById('sendBtn'); sb.disabled=true;
+  setFloor(agent.floor);
+  setStatus(agent.name+' trabalhando no documento… (pode levar 1–2 min)');
+  try{
+    const {doc}=await api('POST','/api/generate',{agent:agent.id,docType,desc});
+    document.getElementById('taskTitle').value='';
+    await refreshDocs();
+    const toCoord=doc.status==='pendente_juridico';
+    setStatus('Pronto — '+agent.name+(toCoord?' levando ao Coordenador Jurídico para validação.':' levando ao Diretor.'));
+    // a animação roda em paralelo: o botão já fica livre para o próximo pedido
+    carry(agent.id,toCoord?'coord':'diretor',agent.name+(toCoord?' entregou ao Coordenador Jurídico — aguardando validação.':' entregou ao Diretor — aguardando aval.'))
+      .then(()=>setStatus('Documento aguardando '+(toCoord?'validação jurídica':'aval')+' — abra em “Documentos”.',6000));
+  }catch(e){ setStatus('Não consegui gerar: '+e.message,8000); }
+  finally{ busyGen=false; sb.disabled=false; }
 }
 
+// ===================================================================== arquivos (download)
+function browserSave(filename,data){
+  const blob=(data instanceof Blob)?data:new Blob([data],{type:'application/octet-stream'});
+  const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=filename;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),2500);
+}
+const DL={ save:({filename,data})=>browserSave(filename,data) };
+
+// ===================================================================== interface
 function initUI(){
   const sel=document.getElementById('agentSel');
-  AGENTS.forEach(a=>{const o=document.createElement('option');o.value=a.id;o.textContent=a.name;sel.appendChild(o);});
+  [0,1,2].forEach(f=>{ const og=document.createElement('optgroup'); og.label=FLOOR_NAMES[f];
+    AGENTS.filter(a=>a.floor===f).forEach(a=>{const o=document.createElement('option');o.value=a.id;o.textContent=a.name;og.appendChild(o);}); sel.appendChild(og); });
+  sel.onchange=()=>{ const a=byId[sel.value]; setFloor(a.floor); document.getElementById('docSel').value=a.floor===1?'parecer':'nova'; };
   const ds=document.getElementById('docSel'); DOCTYPES.forEach(d=>{const o=document.createElement('option');o.value=d.id;o.textContent=d.name;ds.appendChild(o);});
-  const fs=document.getElementById('fmtSel'); FORMATS.forEach(f=>{const o=document.createElement('option');o.value=f.id;o.textContent=f.name;fs.appendChild(o);});
   document.getElementById('sendBtn').onclick=generateWork;
-  document.getElementById('meetBtn').onclick=()=>meetingAll();
-  document.getElementById('dlBtn').onclick=doDownload;
-  document.getElementById('cfgBtn').onclick=setBackend;
-  if(!BACKEND_URL) setTimeout(()=>setStatus('Primeiro uso: clique em ⚙ e cole a URL do seu backend (Cloudflare Worker).'),1200);
-  const qs=new URLSearchParams(location.search);
-  if(qs.has('demo')) setTimeout(()=>deliver('suprimentos'),1000);
-  if(qs.has('meet')) setTimeout(()=>meetingAll(),800);
+  document.getElementById('taskTitle').addEventListener('keydown',e=>{ if(e.key==='Enter') generateWork(); });
+  document.getElementById('meetBtn').onclick=meetingAll;
+  document.querySelectorAll('.elev button').forEach(b=>b.onclick=()=>setFloor(+b.dataset.floor));
+  const drawer=document.getElementById('drawer');
+  document.getElementById('docsBtn').onclick=()=>{ drawer.classList.add('open'); refreshDocs(); };
+  document.getElementById('closeDrawer').onclick=()=>drawer.classList.remove('open');
+  document.getElementById('tabs').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; filter=b.dataset.f;
+    document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b)); renderDocs(); };
+  document.getElementById('dlist').onclick=e=>{ const b=e.target.closest('.ditem'); if(b) openDoc(b.dataset.id); };
+  document.getElementById('vFoot').onclick=e=>{ const b=e.target.closest('button[data-act]'); if(b) act(b.dataset.act); };
+  document.getElementById('vClose').onclick=closeViewer;
+  document.getElementById('modal').onclick=e=>{ if(e.target.id==='modal') closeViewer(); };
+  addEventListener('keydown',e=>{ if(e.key==='Escape'){ closeViewer(); drawer.classList.remove('open'); } });
+  document.getElementById('loginForm').onsubmit=doLogin;
+  document.getElementById('logoutBtn').onclick=()=>logout('Você saiu.');
+  if(API.token) enter(); else showLogin();
 }
 
-function onResize(){const a=innerWidth/innerHeight,d=8.2;camera.left=-d*a;camera.right=d*a;camera.top=d;camera.bottom=-d;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);}
-let elapsed=0;
-function animate(){requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),0.05);elapsed+=dt;updateWalkers(dt);controls.update();renderer.render(scene,camera);}
-
-try{init();initUI();}catch(e){fail(e.message);}
+initUI();
+try{
+  THREE=await import('three');
+  ({OrbitControls}=await import('three/addons/controls/OrbitControls.js'));
+  init();
+}catch(e){ fail('não foi possível carregar a visualização 3D ('+(e.message||e)+'). Login e documentos funcionam normalmente.'); }
 </script>
 </body>
 </html>
