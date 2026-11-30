@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Galeria de personagens</title>
+<style>
+  :root { --brand:#84BD00; --ink:#1C2630; --sec:#5F6B79; --line:#D4DCE3; --bg:#F7F9FB; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--ink); font:14px/1.4 Inter, system-ui, sans-serif; }
+  h1 { font-size:20px; margin:0 0 12px; }
+  h2 { font-size:15px; margin:20px 0 8px; padding:6px 12px; background:var(--brand); color:#fff; border-radius:8px; display:inline-block; }
+  .sec { position:relative; border:1px solid var(--line); border-radius:12px; background:#fff; overflow:hidden; }
+  .sec canvas { display:block; }
+  .labels { position:absolute; inset:0; display:grid; pointer-events:none; }
+  .labels div { display:flex; flex-direction:column; justify-content:flex-end; align-items:center; padding-bottom:4px; font-size:11px; color:var(--sec); text-align:center; }
+  .labels b { color:var(--ink); font-weight:600; }
+  #status { margin:8px 0; color:var(--sec); }
+</style>
+<script type="importmap">{ "imports": { "three": "../../vendor/three/three.module.js", "three/addons/": "../../vendor/three/addons/" } }</script>
+</head>
+<body>
+<h1>Galeria de personagens</h1>
+<div id="status">Carregando…</div>
+<div id="root"></div>
+<script type="module">
+import * as THREE from 'three';
+import { AGENTS } from '../../js/config.js';
+import { createCharacter, AVATAR_OPTIONS, AVATAR_DEFAULT } from '../../js/scene/characters.js';
+import { getMat } from '../../js/scene/materials.js';
+
+const counts = [];
+const sections = [];
+const rootEl = document.getElementById('root');
+const params = new URLSearchParams(location.search);
+
+function chairAndDesk(withDesk) {
+  const g = new THREE.Group();
+  const m = getMat(0x2b313b, { r: 0.6 });
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.08, 0.5), m); seat.position.set(0, 0.43, 0); g.add(seat);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.55, 0.07), m); back.position.set(0, 0.8, -0.27); g.add(back);
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.39, 8), getMat(0x15181d)); post.position.set(0, 0.2, 0); g.add(post);
+  if (withDesk) {
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.05, 0.7), getMat(0xe6ebf0, { r: 0.5 })); top.position.set(0, 0.725, 0.6); g.add(top);
+    const kb = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.025, 0.14), getMat(0x20262e)); kb.position.set(0, 0.762, 0.43); g.add(kb);
+    const mon = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.34, 0.04), getMat(0x11151b)); mon.position.set(0, 1.08, 0.82); g.add(mon);
+    const mleg = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.75, 0.05), getMat(0x3a424e)); mleg.position.set(0.55, 0.36, 0.85); g.add(mleg);
+    const mleg2 = mleg.clone(); mleg2.position.x = -0.55; g.add(mleg2);
+  }
+  return g;
+}
+
+// seção: grade de células; cada célula renderiza um personagem com viewport/scissor
+function section(title, items, { cols = 11, cellW = 140, cellH = 230, view = 'front', desk = false } = {}) {
+  const h2 = document.createElement('h2'); h2.textContent = title; rootEl.appendChild(h2);
+  const box = document.createElement('div'); box.className = 'sec'; rootEl.appendChild(box);
+  const rows = Math.ceil(items.length / cols);
+  const W = cols * cellW, H = rows * cellH;
+  box.style.width = W + 'px'; box.style.height = H + 'px';
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1); renderer.setSize(W, H); renderer.setScissorTest(true);
+  renderer.setClearColor(0xffffff, 1);
+  box.appendChild(renderer.domElement);
+  const labels = document.createElement('div'); labels.className = 'labels';
+  labels.style.gridTemplateColumns = `repeat(${cols}, ${cellW}px)`; labels.style.gridAutoRows = cellH + 'px';
+  box.appendChild(labels);
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xc9d2db, 2.0));
+  const dl = new THREE.DirectionalLight(0xffffff, 1.6); dl.position.set(2, 4, 3); scene.add(dl);
+  const cam = new THREE.PerspectiveCamera(26, cellW / (cellH - 28), 0.1, 50);
+  const cells = items.map((it, i) => {
+    const holder = new THREE.Group(); holder.position.set(i * 6, 0, 0); scene.add(holder);
+    const ch = createCharacter(it.avatar, { pose: it.pose, lod: it.lod || 'high' });
+    ch.setActivity(it.activity || 'idle');
+    if (it.pose === 'seated') holder.add(chairAndDesk(desk));
+    holder.add(ch.root);
+    const n = ch.meshCount();
+    counts.push({ section: title, name: it.name, pose: it.pose, lod: it.lod || 'high', meshes: n });
+    const lb = document.createElement('div');
+    lb.innerHTML = `<b>${it.name}</b><span>${it.sub || ''} · ${n} malhas</span>`;
+    labels.appendChild(lb);
+    return { ch, holder, it };
+  });
+  sections.push({ renderer, scene, cam, cells, cols, cellW, cellH, H, view, it: items });
+}
+
+function renderSection(s) {
+  s.cells.forEach((c, i) => {
+    const col = i % s.cols, row = Math.floor(i / s.cols);
+    const x = col * s.cellW, y = s.H - (row + 1) * s.cellH + 28;
+    s.renderer.setViewport(x, y, s.cellW, s.cellH - 28);
+    s.renderer.setScissor(x, y, s.cellW, s.cellH - 28);
+    const p = c.holder.position;
+    const seated = c.it.pose === 'seated';
+    const ty = c.it.close ? 1.55 : seated ? 0.72 : 0.9;
+    const d = c.it.close ? 1.45 : seated ? 3.6 : 4.3;
+    const ang = c.it.angle ?? (s.view === 'side' ? 0.95 : 0.35);
+    s.cam.position.set(p.x + Math.sin(ang) * d, ty + (c.it.close ? 0.05 : 0.55), p.z + Math.cos(ang) * d);
+    s.cam.lookAt(p.x, ty, p.z);
+    s.renderer.render(s.scene, s.cam);
+  });
+}
+
+const A = (o) => ({ ...AVATAR_DEFAULT, ...o });
+
+// 1) os 22 agentes em pé
+section('Agentes — em pé', AGENTS.map((a) => ({ name: a.short || a.name, sub: a.look.top, avatar: a.look, pose: 'standing' })));
+// 2) os 22 agentes sentados (digitando)
+section('Agentes — sentados (digitando)', AGENTS.map((a, i) => ({ name: a.short || a.name, sub: a.look.bottom, avatar: a.look, pose: 'seated', activity: 'typing' })), { view: 'side', desk: true });
+// 3) cabelos: 4 comprimentos × 6 tipos (close na cabeça) e de costas
+const hairItems = [];
+for (const hl of AVATAR_OPTIONS.hairLength) for (const ht of AVATAR_OPTIONS.hairType) {
+  hairItems.push({ name: `${hl} · ${ht}`, avatar: A({ hairLength: hl, hairType: ht, hairColor: '#5A3A22' }), pose: 'standing', close: true, angle: 0.5 });
+}
+section('Cabelos — frente', hairItems, { cols: 12, cellW: 120, cellH: 150 });
+section('Cabelos — costas', hairItems.map((h) => ({ ...h, angle: 2.6 })), { cols: 12, cellW: 120, cellH: 150 });
+// 4) roupas: 6 partes de cima × 2 de baixo
+const outfit = [];
+for (const top of AVATAR_OPTIONS.top) for (const bottom of AVATAR_OPTIONS.bottom) {
+  outfit.push({ name: `${top}`, sub: bottom, avatar: A({ top, bottom, topColor: top === 'blazer' ? '#27314A' : '#5B7FA6', bottomColor: '#2C313A', hairLength: 'medium', hairType: 'wavy' }), pose: 'standing' });
+}
+section('Roupas — em pé', outfit, { cols: 12 });
+section('Roupas — sentados', outfit.map((o) => ({ ...o, pose: 'seated', activity: 'idle' })), { cols: 12, view: 'side' });
+// 5) acessórios, tons de pele e cores de cabelo
+const acc = [
+  { name: 'barba', avatar: A({ beard: true }) },
+  { name: 'óculos', avatar: A({ glasses: true }) },
+  { name: 'headset', avatar: A({ headset: true }) },
+  { name: 'os três', avatar: A({ beard: true, glasses: true, headset: true }) },
+  { name: 'headset + crespo', avatar: A({ headset: true, hairType: 'coily', hairLength: 'long', hairColor: '#241A14', skin: '#6E4429' }) },
+  { name: 'óculos + longo', avatar: A({ glasses: true, hairLength: 'long', hairType: 'straight', hairColor: '#B5532C' }) },
+  ...AVATAR_OPTIONS.skin.map((s, i) => ({ name: 'pele ' + (i + 1), avatar: A({ skin: s, hairColor: AVATAR_OPTIONS.hairColor[i] }) })),
+].map((x) => ({ ...x, pose: 'standing', close: true, angle: 0.3 }));
+section('Acessórios, tons de pele e cores de cabelo', acc, { cols: 14, cellW: 110, cellH: 150 });
+// 6) atividades
+const acts = [];
+for (const act of ['idle', 'typing', 'talking', 'phone', 'drinking']) acts.push({ name: act, sub: 'sentado', avatar: AGENTS[2].look, pose: 'seated', activity: act });
+for (const act of ['idle', 'talking', 'phone', 'drinking', 'walking']) acts.push({ name: act, sub: 'em pé', avatar: AGENTS[5].look, pose: 'standing', activity: act });
+section('Atividades', acts, { cols: 10, view: 'side', desk: true });
+// 7) lod baixo
+section('LOD baixo — em pé e sentados', [
+  ...AGENTS.slice(0, 11).map((a) => ({ name: a.short || a.name, sub: 'low', avatar: a.look, pose: 'standing', lod: 'low' })),
+  ...AGENTS.slice(11).map((a) => ({ name: a.short || a.name, sub: 'low', avatar: a.look, pose: 'seated', lod: 'low', activity: 'typing' })),
+], { view: 'side' });
+
+let last = performance.now();
+let frozen = params.has('freeze');
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  for (const s of sections) {
+    if (!frozen) for (const c of s.cells) c.ch.update(dt);
+    renderSection(s);
+  }
+}
+for (const s of sections) for (const c of s.cells) c.ch.update(0.016);
+requestAnimationFrame(frame);
+const max = { high: Math.max(...counts.filter((c) => c.lod === 'high').map((c) => c.meshes)), low: Math.max(...counts.filter((c) => c.lod === 'low').map((c) => c.meshes)) };
+document.getElementById('status').textContent = `${counts.length} personagens · máximo de malhas: ${max.high} (alto) / ${max.low} (baixo)`;
+window.__gallery = { ready: true, counts, max, freeze: (v = true) => { frozen = v; } };
+</script>
+</body>
+</html>

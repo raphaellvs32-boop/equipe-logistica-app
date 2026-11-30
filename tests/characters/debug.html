@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Personagem — depuração</title>
+<style>body{margin:0;background:#fff} canvas{display:block}</style>
+<script type="importmap">{ "imports": { "three": "../../vendor/three/three.module.js", "three/addons/": "../../vendor/three/addons/" } }</script>
+</head>
+<body>
+<script type="module">
+// Uso: debug.html?av={json}&pose=standing&act=idle&lod=high&angles=0,1.57,3.14&close=1&t=1
+import * as THREE from 'three';
+import { createCharacter } from '../../js/scene/characters.js';
+const q = new URLSearchParams(location.search);
+const av = JSON.parse(q.get('av') || '{}');
+const angles = (q.get('angles') || '0.4,1.57,3.14,4.71').split(',').map(Number);
+const close = q.get('close') === '1';
+const W = 360, H = close ? 360 : 520;
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+r.setSize(W * angles.length, H); r.setScissorTest(true); r.setClearColor(0xffffff);
+document.body.appendChild(r.domElement);
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xffffff, 0xc9d2db, 2.0));
+const dl = new THREE.DirectionalLight(0xffffff, 1.6); dl.position.set(2, 4, 3); scene.add(dl);
+const ch = createCharacter(av, { pose: q.get('pose') || 'standing', lod: q.get('lod') || 'high' });
+ch.setActivity(q.get('act') || 'idle');
+scene.add(ch.root);
+const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.08, 0.5), new THREE.MeshStandardMaterial({ color: 0x2b313b }));
+seat.position.y = 0.43; if ((q.get('pose') || 'standing') === 'seated') scene.add(seat);
+const grid = new THREE.GridHelper(4, 16, 0xcccccc, 0xe5e5e5); scene.add(grid);
+const cam = new THREE.PerspectiveCamera(close ? 22 : 30, W / H, 0.05, 50);
+const T = +(q.get('t') || 1);
+for (let i = 0; i < T * 30; i++) ch.update(1 / 30);
+angles.forEach((a, i) => {
+  r.setViewport(i * W, 0, W, H); r.setScissor(i * W, 0, W, H);
+  const ty = close ? 1.58 : (q.get('pose') === 'seated' ? 0.75 : 0.9), d = close ? 1.3 : 3.6;
+  cam.position.set(Math.sin(a) * d, ty + (close ? 0.05 : 0.3), Math.cos(a) * d); cam.lookAt(0, ty, 0);
+  r.render(scene, cam);
+});
+window.__ready = true;
+</script>
+</body>
+</html>
