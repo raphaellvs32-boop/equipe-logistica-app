@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prédio 3D — demo do motor</title>
+<style>
+  html,body{margin:0;height:100%;background:#F7F9FB;font-family:Inter,system-ui,sans-serif;color:#1C2630}
+  #app{position:fixed;inset:0}
+  #bar{position:fixed;left:12px;top:12px;display:flex;gap:8px;flex-wrap:wrap;z-index:2}
+  #bar button{border:1px solid #D4DCE3;background:#fff;border-radius:8px;padding:8px 12px;font:600 13px Inter,system-ui;color:#1C2630;cursor:pointer}
+  #st{position:fixed;right:12px;bottom:12px;background:#1C2630;color:#fff;border-radius:8px;padding:8px 12px;font:12px ui-monospace,monospace;z-index:2}
+  body.clean #bar, body.clean #st{display:none}
+</style>
+<script type="importmap">{ "imports": { "three": "../../vendor/three/three.module.js", "three/addons/": "../../vendor/three/addons/" } }</script>
+</head>
+<body>
+<div id="app"></div>
+<div id="bar"></div>
+<div id="st">carregando…</div>
+<script type="module">
+  import { createScene } from '../../js/scene/engine.js';
+  import { AGENTS, SECTORS, FLOORS } from '../../js/config.js';
+  const params = new URLSearchParams(location.search);
+  const quality = params.get('q') === 'economica' ? 'economica' : 'alta';
+  if (params.has('clean')) document.body.classList.add('clean');
+  try {
+    const api = await createScene(document.getElementById('app'), { agents: AGENTS, sectors: SECTORS, floors: FLOORS, quality });
+    window.sceneAPI = api;
+    const bar = document.getElementById('bar');
+    const btn = (t, fn) => { const b = document.createElement('button'); b.textContent = t; b.onclick = fn; bar.appendChild(b); return b; };
+    FLOORS.forEach((f) => btn(f.name, () => api.setFloor(f.id)));
+    btn('Exterior', () => api.setView('exterior'));
+    btn('Entrar', () => api.enterUser({ id: 'u1', name: 'Você', avatar: { skin: '#C68A5E', hairColor: '#241A14', hairLength: 'medium', hairType: 'curly', top: 'blazer', topColor: '#84BD00', bottom: 'pants', bottomColor: '#2C313A' }, deskIndex: 1 }));
+    btn('Pular entrada', () => api.skipEntrance());
+    btn('Entrega → Coord.', () => api.deliver('adv_tributario', 'coord'));
+    btn('Entrega → Diretor', () => api.deliver('comprador', 'diretor'));
+    btn('Reunião Suprimentos', () => api.meeting('suprimentos'));
+    let q = quality;
+    btn('Qualidade', () => api.setQuality(q = q === 'economica' ? 'alta' : 'economica'));
+    const st = document.getElementById('st');
+    setInterval(() => { const s = api.stats(); st.textContent = `andar ${api.getFloor()} · ${q} · ${s.drawCalls} chamadas · ${s.triangles} tri · ${s.meshes} meshes · ${s.materials} mat · ${s.fps} fps`; }, 500);
+    window.sceneReady = true;
+  } catch (e) { console.error(e); document.getElementById('st').textContent = 'Erro: ' + e.message; window.sceneError = String(e && e.stack || e); }
+</script>
+</body>
+</html>
