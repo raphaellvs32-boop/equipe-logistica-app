@@ -1,0 +1,7 @@
+Bibliotecas de exportação (baixadas do npm com "npm pack", versão fixa, sem alteração
+além da remoção da linha sourceMappingURL). Carregadas sob demanda por js/export/*.
+
+docx-9.5.1.mjs                 npm docx@9.5.1          dist/index.mjs         (MIT)          ESM, import() dinâmico
+xlsx-js-style-1.2.0.js         npm xlsx-js-style@1.2.0 dist/xlsx.bundle.js    (Apache-2.0)   global XLSX (SheetJS 0.18.5 + estilos de célula)
+pptxgenjs-3.12.0.bundle.js     npm pptxgenjs@3.12.0    dist/pptxgen.bundle.js (MIT)          global PptxGenJS (inclui JSZip)
+fix-webm-duration-1.0.6.js     npm fix-webm-duration@1.0.6 fix-webm-duration.js (MIT)         global ysFixWebmDuration (grava a duração no .webm do MediaRecorder)

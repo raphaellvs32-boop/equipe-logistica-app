@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Testes de exportação</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:16px;background:#F7F9FB;color:#1C2630}
+  canvas{display:block;border:1px solid #D4DCE3;margin:8px 0;width:1280px;height:720px}
+  #log{font-size:12px;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<h1>Harness de exportação</h1>
+<div id="sink"></div>
+<canvas id="preview" width="1280" height="720"></canvas>
+<div id="log"></div>
+<script type="module">
+  import * as md from '../../js/markdown.js';
+  import { exportDoc, FORMATS } from '../../js/export/index.js';
+  import { parsePtNumber, safeFileName } from '../../js/export/util.js';
+  import { sheetName, collectTables } from '../../js/export/excel.js';
+  import { drawCover, drawSlide } from '../../js/export/slide-canvas.js';
+
+  // API falsa: /api/tts devolve um MP3 de 1 s (fixtures/tom-1s.mp3) ou o erro configurado.
+  window.TTS_MODE = 'ok';
+  window.ttsCalls = [];
+  const api = {
+    async binary(method, path, body) {
+      window.ttsCalls.push({ method, path, body });
+      if (window.TTS_MODE === 'off') {
+        const e = new Error('Voz não configurada'); e.code = 'tts_off'; e.status = 501; throw e;
+      }
+      if (window.TTS_MODE === 'flaky' && body.part === 1) { const e = new Error('falha temporária'); e.status = 502; throw e; }
+      const r = await fetch('fixtures/tom-1s.mp3');
+      return new Blob([await r.arrayBuffer()], { type: 'audio/mpeg' });
+    },
+    async json() { throw new Error('não usado'); },
+  };
+  window.progressLog = [];
+  window.runExport = async (doc, fmt) => {
+    window.progressLog = [];
+    try {
+      await exportDoc(doc, fmt, { api, onProgress: (m, x) => window.progressLog.push({ m, ...(x || {}) }) });
+      return { ok: true, log: window.progressLog };
+    } catch (e) {
+      return { ok: false, error: e.message, code: e.code, log: window.progressLog };
+    }
+  };
+  window.preview = (which, slideIndex) => {
+    const ctx = document.getElementById('preview').getContext('2d');
+    const doc = window.lastDoc;
+    const m = md.finalMd(doc);
+    const slides = md.extractSlides(m);
+    const cover = md.extractCover(m);
+    if (which === 'cover') drawCover(ctx, { title: doc.title, status: cover.status, date: md.formatDateTimeBR(doc.approvedAt) }, slides.length + 1);
+    else drawSlide(ctx, slides[slideIndex], slideIndex + 2, slides.length + 1);
+  };
+  window.videoDuration = (url) => new Promise((resolve, reject) => {
+    const v = document.createElement('video');
+    v.muted = true; v.preload = 'metadata';
+    v.onloadedmetadata = () => {
+      if (isFinite(v.duration)) return resolve({ duration: v.duration, width: v.videoWidth, height: v.videoHeight, fixed: true });
+      v.ontimeupdate = () => { v.ontimeupdate = null; resolve({ duration: v.duration, width: v.videoWidth, height: v.videoHeight, fixed: false }); };
+      v.currentTime = 1e101;
+    };
+    v.onerror = () => reject(new Error('vídeo inválido'));
+    v.src = url;
+  });
+  window.T = { md, exportDoc, FORMATS, parsePtNumber, safeFileName, sheetName, collectTables };
+  window.harnessReady = true;
+</script>
+</body>
+</html>
