@@ -1,6 +1,6 @@
 # Prédio — Logística, Suprimentos & Planejamento Integrado
 
-Portal com login onde a equipe trabalha num prédio 3D. Cada especialista é um agente de IA que gera documentos, pesquisas, áudios e vídeos, e todo trabalho passa por aval antes do download.
+Portal com login onde a equipe trabalha num prédio em pixel art, visto de cima (o 3D segue disponível como opção beta). Cada especialista é um agente de IA que gera documentos, pesquisas, áudios e vídeos, e todo trabalho passa por aval antes do download.
 
 | Andar | Setores |
 |---|---|
@@ -17,7 +17,8 @@ Até 3 pessoas, todas com acesso total. Quem aprova o próprio documento precisa
 | Caminho | Conteúdo |
 |---|---|
 | `index.html`, `css/`, `js/app.js`, `js/api.js`, `js/ui/` | Interface: login, criação de personagem, configurações, guia lateral, visualizador |
-| `js/scene/` | Prédio 3D (`engine.js`, `building.js`, `props.js`, `nav.js`, `neon.js`) e personagens (`characters.js`, `life.js`) |
+| `js/scene/pixel/` | Prédio em pixel art — visual padrão (`engine.js`, `layout.js`, `sprites.js`); a fonte VT323 fica em `vendor/fonts/` |
+| `js/scene/` | Prédio 3D (beta, em Configurações → Visual do prédio): `engine.js`, `building.js`, `props.js`, `nav.js`, `neon.js`, personagens (`characters.js`, `life.js`) |
 | `js/markdown.js`, `js/export/` | Conversão e exportação dos documentos |
 | `js/config.js` | Andares, setores, especialistas e aparência de cada um |
 | `vendor/` | Bibliotecas com versão fixa (three.js, docx, xlsx, pptxgenjs), sem depender de CDN |
@@ -76,6 +77,10 @@ node tests/characters/run.cjs
 
 ```bash
 node tests/scene/run.cjs
+```
+
+```bash
+node tests/pixel/run.cjs
 ```
 
 Os testes de navegador usam Playwright e um backend simulado; nenhum chama a API real.

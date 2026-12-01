@@ -65,6 +65,7 @@ function logout(message = 'Você saiu.', kind = 'info') {
   document.querySelectorAll('.backdrop').forEach((b) => b.remove());
   document.body.classList.remove('has-dialog', 'in');
   sidebar?.destroy(); sidebar = null;
+  scene.forgetUsers();
   hideEntrance();
   showLogin({ message, kind }).then(start);
 }

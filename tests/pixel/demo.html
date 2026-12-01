@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prédio em pixel art — demo do motor</title>
+<style>
+  html,body{margin:0;height:100%;background:#F7F9FB;font-family:Inter,system-ui,sans-serif;color:#1C2630}
+  #app{position:fixed;inset:0}
+  #bar{position:fixed;left:8px;top:8px;display:flex;gap:6px;flex-wrap:wrap;z-index:2;max-width:calc(100% - 16px)}
+  #bar button{border:1px solid #D4DCE3;background:#fff;border-radius:8px;padding:6px 10px;font:600 12px Inter,system-ui;color:#1C2630;cursor:pointer}
+  #st{position:fixed;right:8px;bottom:8px;background:#1C2630;color:#fff;border-radius:8px;padding:6px 10px;font:12px ui-monospace,monospace;z-index:2}
+  body.clean #bar, body.clean #st{display:none}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="bar"></div>
+<div id="st">carregando…</div>
+<script type="module">
+  import { createScene } from '../../js/scene/pixel/engine.js';
+  import { AGENTS, SECTORS, FLOORS } from '../../js/config.js';
+  const params = new URLSearchParams(location.search);
+  if (params.has('clean')) document.body.classList.add('clean');
+  try {
+    const api = await createScene(document.getElementById('app'), { agents: AGENTS, sectors: SECTORS, floors: FLOORS, quality: 'alta', speed: +(params.get('speed') || 1) });
+    window.sceneAPI = api;
+    const bar = document.getElementById('bar');
+    const btn = (t, fn) => { const b = document.createElement('button'); b.textContent = t; b.onclick = fn; bar.appendChild(b); return b; };
+    FLOORS.forEach((f) => btn(f.name, () => api.setFloor(f.id)));
+    btn('Exterior', () => api.setView('exterior'));
+    btn('Entrar', () => api.enterUser({ id: 'u1', name: 'Você', avatar: { skin: '#C68A5E', hairColor: '#241A14', hairLength: 'medium', hairType: 'curly', top: 'blazer', topColor: '#84BD00', bottom: 'pants', bottomColor: '#2C313A' }, deskIndex: 1 }));
+    btn('Pular entrada', () => api.skipEntrance());
+    btn('Entrega → Coord.', () => api.deliver('adv_tributario', 'coord'));
+    btn('Entrega → Diretor', () => api.deliver('comprador', 'diretor'));
+    btn('Reunião Jurídico', () => api.meeting('juridico'));
+    const st = document.getElementById('st');
+    setInterval(() => { const s = api.stats(); st.textContent = `andar ${api.getFloor()} · ${s.meshes} objetos · ${s.fps} fps`; }, 500);
+    window.sceneReady = true;
+  } catch (e) { console.error(e); document.getElementById('st').textContent = 'Erro: ' + e.message; window.sceneError = String(e && e.stack || e); }
+</script>
+</body>
+</html>

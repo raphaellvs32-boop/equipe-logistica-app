@@ -29,7 +29,7 @@ const server = http.createServer((req, res) => {
 
 const HAS_ENGINE = fs.existsSync(path.join(ROOT, 'js/scene/engine.js'));
 // módulos de outros donos que podem ainda não existir nesta branch: o 404 deles é esperado
-const OPTIONAL = ['js/scene/engine.js', 'js/scene/characters.js', 'js/markdown.js', 'js/export/index.js', 'vendor/three/', 'vendor/export/'];
+const OPTIONAL = ['js/scene/engine.js', 'js/scene/pixel/engine.js', 'js/scene/characters.js', 'js/markdown.js', 'js/export/index.js', 'vendor/three/', 'vendor/export/'];
 
 let ORIGIN;
 const results = [];
@@ -50,16 +50,17 @@ async function setup(browser, { width = 1366, height = 820, mode = 'stub', mock 
     if (/status of 409/.test(t) && /\/(validate|approve)$/.test(loc)) return;  // 409 self_approval
     if (/status of 400/.test(t) && /\/api\/requests$/.test(loc)) return;      // 400 search_off
     if (/status of 404/.test(t) && OPTIONAL.some((o) => loc.includes(o))) return; // módulo de outro dono ainda ausente
-    if (mode === 'no3d' && /engine\.js|characters\.js|vendor\/three/.test(loc)) return;
+    if (mode === 'no3d' && /engine\.js|scene\/pixel\/|characters\.js|vendor\/three/.test(loc)) return;
     errors.push(t + (loc ? ' @ ' + loc : ''));
   });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   await page.route('**/mockapi/**', (route) => mock.handle(route));
   if (mode === 'no3d') {
-    // sem 3D de verdade: nem motor, nem personagens, nem three.js
-    for (const pat of ['**/js/scene/engine.js', '**/js/scene/characters.js', '**/vendor/three/**']) await page.route(pat, (r) => r.fulfill({ status: 404, body: 'sem 3D' }));
+    // sem cena de verdade: nem motor pixel, nem 3D, nem personagens, nem three.js
+    for (const pat of ['**/js/scene/engine.js', '**/js/scene/pixel/**', '**/js/scene/characters.js', '**/vendor/three/**']) await page.route(pat, (r) => r.fulfill({ status: 404, body: 'sem cena' }));
   } else if (!HAS_ENGINE || mode === 'stub') {
-    await page.route('**/js/scene/engine.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(path.join(__dirname, 'stub-engine.js'), 'utf8') }));
+    // os dois motores (pixel art, padrão, e 3D beta) viram o stub que registra as chamadas
+    for (const pat of ['**/js/scene/engine.js', '**/js/scene/pixel/engine.js']) await page.route(pat, (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(path.join(__dirname, 'stub-engine.js'), 'utf8') }));
   }
   await page.addInitScript(({ base, storage }) => {
     if (!sessionStorage.getItem('__init')) {
@@ -418,6 +419,86 @@ test('celular 390 px: sem rolagem horizontal; guia como gaveta; diálogos em tel
   return s;
 });
 
+test('aba Equipe: lista do andar, seleção, Solicitar trabalho; seletor de visual', async (b) => {
+  const s = await setup(b);
+  const { page } = s;
+  await enterAsBruno(page);
+  await page.click('#skipEntrance');
+  await openTab(page, 'equipe');
+  await page.waitForSelector('#teamList .member-row');
+  assert((await page.textContent('#teamTitle')).includes('Térreo'), 'título com o andar visível');
+  assert(await page.locator('#teamList .member-row').count() === 6, 'térreo: 6 especialistas');
+  const chips = await page.locator('#teamList .tm-chip').allTextContents();
+  assert(chips.length === 6 && chips.every((c) => ['Trabalhando', 'No café', 'Em conversa', 'Andando'].includes(c)), 'status em chip com rótulo: ' + chips);
+  assert(await page.locator('#teamList canvas.member-face').count() === 6, 'retratos desenhados pelo motor');
+  await page.click('#guide .floor[data-floor="2"]');
+  await page.waitForFunction(() => document.querySelectorAll('#teamList .member-row').length === 9);
+  assert((await page.textContent('#teamTitle')).includes('2º andar'), 'lista acompanha o andar visível');
+  await page.click('#teamList .member[data-id="dados"]');
+  assert((await calls(page, 'select')).some((c) => c.args[0] === 'dados'), 'scene.select("dados")');
+  assert(await page.getAttribute('#teamList .member[data-id="dados"]', 'aria-pressed') === 'true', 'membro marcado');
+  await page.waitForSelector('#teamList .member-ask[data-id="dados"]', { state: 'visible' });
+  await shot(page, '16-equipe');
+  await page.click('#teamList .member-ask[data-id="dados"]');
+  await page.waitForSelector('#panel-solicitar:not([hidden])');
+  assert(await page.inputValue('#reqAgent') === 'dados', 'Solicitar com o especialista já escolhido');
+  assert((await page.textContent('#reqAgentInfo')).includes('Planejamento'), 'informação do especialista');
+  // seletor de visual: pixel art por padrão; 3D (beta) salva a preferência e recarrega a cena
+  await page.click('#gearBtn');
+  await page.waitForSelector('.settings-dlg');
+  assert(await page.isChecked('#vis-pixel'), 'Pixel art marcado por padrão');
+  await page.check('#vis-3d');
+  await page.waitForSelector('#visStatus:has-text("Visual aplicado")');
+  assert(await page.evaluate(() => localStorage.getItem('predio_visual')) === '3d', 'preferência predio_visual salva');
+  assert((await calls(page, 'createScene')).length === 2 && (await calls(page, 'dispose')).length === 1, 'cena descartada e recarregada');
+  const eu = await calls(page, 'enterUser');
+  assert(eu.length === 2 && eu[1].args[0].id === 'bruno@equipe.com', 'usuário recolocado na nova cena');
+  await shot(page, '17-visual');
+  await page.check('#vis-pixel');
+  await page.waitForSelector('#visStatus:has-text("Visual aplicado")');
+  assert(await page.evaluate(() => localStorage.getItem('predio_visual')) === 'pixel', 'volta para pixel art');
+  return s;
+});
+
+test('motor pixel art real: entrada, equipe ao vivo e celular', async (b) => {
+  const s = await setup(b, { mode: 'real' });
+  const { page } = s;
+  await enterAsBruno(page);
+  await page.waitForSelector('#scene .px-stage canvas');
+  assert(await page.getAttribute('#scene', 'data-engine') === 'pixel', 'pixel art é o visual padrão');
+  await page.waitForSelector('#entrance:not([hidden])');
+  await page.waitForTimeout(1200);
+  await shot(page, '18-pixel-entrada');
+  await page.click('#skipEntrance');
+  await openTab(page, 'equipe');
+  await page.click('#guide .floor[data-floor="1"]');
+  await page.waitForFunction(() => document.querySelectorAll('#teamList .member-row').length === 6 && document.querySelectorAll('#teamList canvas.member-face').length === 6);
+  const chips = await page.locator('#teamList .tm-chip').allTextContents();
+  assert(chips.length === 6 && chips.every((c) => ['Trabalhando', 'No café', 'Em conversa', 'Andando'].includes(c)), 'status ao vivo: ' + chips);
+  await page.click('#teamList .member[data-id="adv_ambiental"]');
+  await page.waitForFunction(() => [...document.querySelectorAll('.px-b')].some((e) => e.dataset.who === 'adv_ambiental'));
+  await page.waitForTimeout(300);
+  await shot(page, '19-pixel-equipe');
+  await page.click('#guideClose');
+  await page.waitForTimeout(400);
+  const w = await page.evaluate(() => document.querySelector('.px-stage').getBoundingClientRect().width);
+  assert(w > 1000, 'cena ocupa a largura ao recolher a guia: ' + w);
+  await page.click('#guideOpen');
+  await page.click('#viewExt');
+  await page.waitForTimeout(400);
+  await shot(page, '20-pixel-fachada');
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.waitForTimeout(500);
+  await noHScroll(page, 'pixel no celular');
+  await page.waitForSelector('#guideOpen', { state: 'visible' });   // no celular a guia começa recolhida
+  await page.click('#guideOpen');
+  await page.click('#guide .floor[data-floor="2"]');
+  await page.click('#guideClose');
+  await page.waitForTimeout(500);
+  await shot(page, '21-pixel-celular');
+  return s;
+});
+
 test('sem 3D: interface funciona com vista 2D e prévia SVG do avatar', async (b) => {
   const s = await setup(b, { mode: 'no3d' });
   const { page } = s;
@@ -432,6 +513,9 @@ test('sem 3D: interface funciona com vista 2D e prévia SVG do avatar', async (b
   await page.click('#guide .floor[data-floor="1"]');
   assert(await page.locator('.flat-floor.on').getAttribute('data-floor') === '1', 'vista 2D acompanha o andar');
   await shot(page, '30-sem-3d');
+  await openTab(page, 'equipe');
+  await page.waitForSelector('#teamList .member-row');
+  assert(await page.locator('#teamList .member-row').count() === 6 && await page.locator('#teamList canvas').count() === 0, 'sem cena: lista de AGENTS do andar, sem retrato');
   return s;
 });
 

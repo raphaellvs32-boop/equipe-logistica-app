@@ -1,4 +1,4 @@
-// Guia lateral: andares + abas Solicitar / Pesquisar / Pedidos.
+// Guia lateral: andares + abas Solicitar / Pesquisar / Pedidos / Equipe.
 import { FLOORS, SECTORS, AGENTS, DOCTYPES, OUTPUTS, STATUS } from '../config.js';
 import { api, startRun } from '../api.js';
 import { h, $, $$, toast, fmtDate, agentById, agentName, statusChip } from './dom.js';
@@ -47,7 +47,7 @@ export function mountSidebar({ openDoc }) {
   const unsubs = [scene.onFloor(renderFloors)];
 
   // ------------------------------------------------------------ abas
-  const tabs = [['solicitar', 'Solicitar'], ['pesquisar', 'Pesquisar'], ['pedidos', 'Pedidos']];
+  const tabs = [['solicitar', 'Solicitar'], ['pesquisar', 'Pesquisar'], ['pedidos', 'Pedidos'], ['equipe', 'Equipe']];
   const tabBtns = {}, panels = {};
   const genBadge = h('span.count.c-info', { hidden: true });
   const tablist = h('div.tabs', { role: 'tablist', 'aria-label': 'Seções da guia' },
@@ -71,6 +71,7 @@ export function mountSidebar({ openDoc }) {
       panels[t].hidden = !on;
     }
     lsSet(K_TAB, id);
+    if (id === 'equipe') renderTeam(true);
   }
 
   // ------------------------------------------------------------ Solicitar
@@ -208,6 +209,77 @@ export function mountSidebar({ openDoc }) {
   panels.pedidos = h('section.panel', { role: 'tabpanel', id: 'panel-pedidos', 'aria-labelledby': 'tab-pedidos' },
     h('div.panel-head', {}, h('h3', {}, 'Pedidos e documentos'), refreshBtn), list, moreBtn);
 
+  // ------------------------------------------------------------ Equipe (andar visível)
+  const TEAM_CHIP = { 'Trabalhando': 'tm-work', 'No café': 'tm-coffee', 'Em conversa': 'tm-meet', 'Andando': 'tm-walk' };
+  const teamTitle = h('h3', { id: 'teamTitle' }, 'Equipe');
+  const teamSub = h('p.hint.team-sub', { id: 'teamSub' });
+  const teamList = h('ul.team-list', { id: 'teamList' });
+  const teamNote = h('p.hint', { id: 'teamNote' });
+  let teamSel = null, teamKey = '', prevLive = null;
+  const rowsById = new Map();
+  function teamRows(f) {
+    const live = scene.getTeam(f);
+    if (live) return live.filter((t) => agentById[t.id]);
+    return AGENTS.filter((a) => a.floor === f).map((a) => ({ id: a.id, name: a.name, sector: a.sector }));
+  }
+  function askTo(id) {
+    selectTab('solicitar');
+    agentSel.value = id;
+    agentSel.dispatchEvent(new Event('change'));
+    desc.focus();
+  }
+  function memberRow(t) {
+    const a = agentById[t.id];
+    const sec = SECTORS.find((x) => x.id === (t.sector || a?.sector));
+    let face = null;
+    if (scene.hasPortrait) {
+      face = h('canvas.member-face', { 'aria-hidden': 'true' });
+      if (!scene.portrait(a?.look, face)) face = null;
+    }
+    const name = h('b', {}, t.name || a?.name || t.id);
+    const task = h('small.member-task', {});
+    const chip = h('span.chip.tm-chip', { hidden: true });
+    const btn = h('button.member', { type: 'button', dataset: { id: t.id }, 'aria-pressed': 'false',
+      onclick: () => { teamSel = teamSel === t.id ? null : t.id; scene.select(teamSel); renderTeam(true); } },
+    face, h('span.member-txt', {}, name, task), chip);
+    const ask = a && a.id !== 'diretor'
+      ? h('button.btn.small.member-ask', { type: 'button', dataset: { id: t.id }, onclick: () => askTo(t.id) }, 'Solicitar trabalho')
+      : h('span.hint', {}, 'Dá o aval final dos documentos.');
+    const more = h('div.member-more', { hidden: true }, h('span.hint', {}, sec?.name || ''), ask);
+    const li = h('li.member-row', { dataset: { id: t.id } }, btn, more);
+    return { li, btn, task, chip, more, sec };
+  }
+  function renderTeam(force = false) {
+    if (panels.equipe.hidden && !force) return;
+    const f = scene.floor, fl = FLOORS[f];
+    teamTitle.textContent = `Equipe · ${fl.name}`;
+    teamSub.textContent = fl.sub;
+    const rows = teamRows(f);
+    const key = f + ':' + rows.map((r) => r.id).join(',');
+    if (key !== teamKey) {
+      teamKey = key; rowsById.clear();
+      if (teamSel && !rows.some((r) => r.id === teamSel)) teamSel = null;
+      teamList.replaceChildren(...rows.map((t) => { const r = memberRow(t); rowsById.set(t.id, r); return r.li; }));
+      if (!rows.length) teamList.append(h('li.empty', {}, 'Ninguém neste andar.'));
+    }
+    const liveSel = rows.find((r) => r.selected)?.id || null;     // seleção feita no prédio (clique no personagem)
+    if (liveSel !== prevLive) { prevLive = liveSel; if (liveSel) teamSel = liveSel; }
+    for (const t of rows) {
+      const r = rowsById.get(t.id); if (!r) continue;
+      const on = teamSel === t.id;
+      r.btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      r.btn.setAttribute('aria-label', `${t.name}${t.status ? ', ' + t.status : ''}${t.task ? ' — ' + t.task : ''}`);
+      r.task.textContent = t.task ? t.task : (r.sec?.name || '');
+      r.chip.hidden = !t.status;
+      if (t.status) { r.chip.textContent = t.status; r.chip.className = 'chip tm-chip ' + (TEAM_CHIP[t.status] || 'tm-walk'); }
+      r.more.hidden = !on;
+    }
+    teamNote.textContent = scene.hasTeam ? 'Toque num nome para ver a pessoa no prédio.' : 'Status ao vivo disponível na visualização em pixel art.';
+  }
+  panels.equipe = h('section.panel', { role: 'tabpanel', id: 'panel-equipe', 'aria-labelledby': 'tab-equipe' },
+    h('div.panel-head.team-head', {}, h('div', {}, teamTitle, teamSub)), teamList, teamNote);
+  unsubs.push(scene.onFloor(() => renderTeam()), scene.onTeam(() => renderTeam()));
+
   // ------------------------------------------------------------ item de lista
   function item(d) {
     const a = agentById[d.agent];
@@ -231,7 +303,7 @@ export function mountSidebar({ openDoc }) {
     h('div.guide-scroll', {},
       h('div.guide-floors', {}, h('h3.eyebrow', {}, 'Andares'), floorNav, extBtn),
       tablist,
-      panels.solicitar, panels.pesquisar, panels.pedidos));
+      panels.solicitar, panels.pesquisar, panels.pedidos, panels.equipe));
   const openBtn = h('button.btn.guide-open', { type: 'button', id: 'guideOpen', 'aria-controls': 'guide', 'aria-expanded': 'false' },
     h('span', { 'aria-hidden': 'true' }, '☰'), ' Guia', h('span.count.c-info', { hidden: true, id: 'guideBadge' }));
 
@@ -257,7 +329,7 @@ export function mountSidebar({ openDoc }) {
   }));
 
   document.body.append(aside, openBtn);
-  selectTab(['solicitar', 'pesquisar', 'pedidos'].includes(lsGet(K_TAB)) ? lsGet(K_TAB) : 'solicitar');
+  selectTab(['solicitar', 'pesquisar', 'pedidos', 'equipe'].includes(lsGet(K_TAB)) ? lsGet(K_TAB) : 'solicitar');
   initial();
   renderFloors(); renderList(); renderSearch(); renderFiles();
 

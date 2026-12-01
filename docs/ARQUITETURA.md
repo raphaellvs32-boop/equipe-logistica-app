@@ -12,6 +12,7 @@ Sem etapa de build: ES modules servidos estáticos (GitHub Pages). Textos de int
 | `worker.js`, `tools/gerar-usuario.html`, `tests/worker/**` | **Backend** | API, login, KV, IA, voz |
 | `js/scene/engine.js`, `js/scene/building.js`, `js/scene/props.js`, `js/scene/nav.js`, `js/scene/neon.js`, `vendor/three/**`, `tests/scene/**` | **Motor 3D** | Cena, andares, setores, desempenho, rotas, letreiro, entrega de documentos |
 | `js/scene/characters.js`, `js/scene/life.js`, `tests/characters/**` | **Personagens** | Modelo de pessoa articulado, avatar, prévia do editor, vida dos funcionários |
+| `js/scene/pixel/**`, `vendor/fonts/**`, `tests/pixel/**` | **Motor pixel art** | Visual padrão do prédio (canvas 2D, vista de cima), §6.4 |
 | `js/markdown.js`, `js/export/**`, `vendor/export/**`, `tests/export/**` | **Exportação** | Markdown, Word/Excel/PPT/HTML/PDF/áudio/vídeo |
 | `index.html`, `css/**`, `js/app.js`, `js/api.js`, `js/ui/**`, `tests/ui/**` | **Interface** | Login, avatar, guia lateral, documentos, configurações |
 
@@ -25,7 +26,7 @@ Sem etapa de build: ES modules servidos estáticos (GitHub Pages). Textos de int
 ```
 
 - `vendor/three/three.module.js` = `build/three.module.js` do pacote npm `three@0.160.0`; `vendor/three/addons/` = `examples/jsm/` (copiar só o que for usado, mantendo os caminhos relativos internos).
-- `app.js` inicia a interface primeiro e carrega o 3D com `import('./scene/engine.js')` dentro de try/catch: **sem 3D, login e documentos continuam funcionando**.
+- `app.js` inicia a interface primeiro e carrega a cena pela ponte `js/ui/scene-bridge.js`, com importação dinâmica dentro de try/catch: por padrão o motor **pixel art** (`js/scene/pixel/engine.js`); com a preferência local `predio_visual = '3d'`, o **3D (beta)** (`js/scene/engine.js`). Se o escolhido falhar, a ponte tenta o outro e, por fim, mostra a vista 2D de reserva: **sem cena, login e documentos continuam funcionando**.
 
 ## 3. Esquema de avatar (Personagens define; todos usam)
 
@@ -132,6 +133,31 @@ world = {
 ### 6.3 `js/scene/neon.js`
 
 Letreiro no topo: estrutura metálica + painel com **hora e dia** (fuso America/Sao_Paulo, pt-BR, ex.: `18:42 · SEG 30/11`) em fonte digital, magenta `#FF2BD6`, ciano `#19E3FF` e verde `#84BD00`; brilho por camadas aditivas (sem pós-processamento em `economica`); tremulação sutil; atualiza a cada minuto (CanvasTexture com `colorSpace = SRGBColorSpace`).
+
+### 6.4 Motor pixel art — `js/scene/pixel/` (visual padrão)
+
+Até o 3D ser aperfeiçoado, o prédio aparece em **pixel art visto de cima**: um canvas 2D de 320×208 px (grade de 40×26 tiles de 8 px) ampliado com `image-rendering: pixelated`, que preenche o container mantendo a proporção e acompanha o redimensionamento (`ResizeObserver`). Sem three.js. Placas das salas, balões, letreiro neon e rótulos da fachada são HTML sobreposto em %, com a fonte VT323 (`vendor/fonts/`, licença OFL).
+
+| Arquivo | Conteúdo |
+|---|---|
+| `engine.js` | `createScene` (mesma SceneAPI do §6.1), simulação de todos os andares, desenho só do visível, fachada |
+| `layout.js` | Plantas dos 4 andares: salas (paredes, porta, piso, placa na cor de `SECTORS.color`), móveis, mesas por especialista, pontos de interesse, elevador em (35,23) |
+| `sprites.js` | Desenho por código: personagens 8×13 px a partir do esquema de avatar (§3, todos os valores; 4 direções, sentado, andando em 2 quadros), móveis, pisos; `drawAvatarPortrait` |
+
+Comportamento: rotina do §5 (maior parte sentado; café, água, impressora, biblioteca, sofá, terraço; ≤ 30% em pé por andar; caminhos por BFS na grade evitando móveis); `enterUser` nasce na porta da portaria e anda até a mesa `deskIndex` da sala da equipe; `deliver` leva o especialista pelo elevador e o andar visível acompanha; `meeting` reúne o setor em volta da mesa/sofás mais próximos; `setQuality('economica')` limita a 30 quadros/s; `stats()` → `{ drawCalls: 1, triangles: 0, meshes, materials: 0, fps }`. `createScene` aceita também `speed` (multiplicador do tempo, só para testes).
+
+**Extensão da SceneAPI** (opcional; a interface testa se existe — o 3D não implementa):
+
+```js
+getTeam(floor) => [{ id, name, sector, status: 'Trabalhando'|'No café'|'Em conversa'|'Andando', task, selected? }]  // especialistas do andar
+onTeamChange(cb) => unsubscribe      // no máximo 1×/s, quando status/tarefa/seleção mudam
+select(agentId | null)               // destaca o personagem (vai ao andar dele) e mostra o balão da tarefa
+onViewChange(cb) => unsubscribe      // a cena pode voltar ao interior sozinha (clique num andar da fachada)
+// export do módulo:
+drawAvatarPortrait(avatar, canvas)   // retrato 12×14 px (amplie por CSS com image-rendering: pixelated)
+```
+
+A guia lateral usa isso na aba **Equipe** (retrato, nome, tarefa, status em chip com rótulo, "Solicitar trabalho"); sem `getTeam`, a aba lista os `AGENTS` do andar. Em **Configurações → Visual do prédio** a pessoa escolhe Pixel art ou 3D (beta); a ponte (`reloadScene`) descarta a cena, carrega o outro motor e recoloca andar e usuários sentados.
 
 ## 7. Design system (resumo obrigatório)
 
