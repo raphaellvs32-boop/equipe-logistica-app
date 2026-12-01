@@ -1,0 +1,368 @@
+<title>Prédio em Pixel Art</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=VT323&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday: a working office you watch and click, framed like a game housing
+   IDEA a top-down pixel-art office floor plan, each sector a walled room, the team at work
+   PICTURE the live floor plan canvas: rooms, furniture, characters walking, speech bubbles
+   COLOUR fixed pixel world: warm wood floors, plum walls, dark plum housing; brand green #84BD00 for active controls
+   TYPE VT323 for in-world text (bubbles, signs, clock) + Inter for the interface
+   LAYOUT laptop: floor tabs on top, map left (~70%), team panel right; phone: tabs, map full width, panel below */
+:root{color-scheme:dark;--bg:#1b1622;--panel:#251e2e;--panel2:#2e2539;--line:#3d3249;--ink:#f3ede4;--muted:#b8adc4;--brand:#84bd00;--brandd:#a6d63a;--ok:#7ccf7c;--warn:#f0b95a;--info:#7fc4e0;--crit:#f08a80}
+*{box-sizing:border-box;min-width:0}
+html,body{background:var(--bg);color:var(--ink)}
+body{margin:0;font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1280px;margin:0 auto;padding-block:20px 28px;padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;margin-bottom:14px}
+h1{font-size:clamp(26px,3.4vw,36px);line-height:1.05;letter-spacing:-.02em;margin:0;font-weight:800}
+.sub{color:var(--muted);font-size:14px;margin:4px 0 0}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.tabs button{font:600 14px Inter,sans-serif;color:var(--ink);background:var(--panel);border:2px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer;min-height:40px}
+.tabs button span{display:block;font-weight:400;font-size:12px;color:var(--muted)}
+.tabs button[aria-selected=true]{background:var(--brand);border-color:var(--brand);color:#14200a}
+.tabs button[aria-selected=true] span{color:#2a3d0c}
+.tabs button:focus-visible,.member:focus-visible,.cta:focus-visible{outline:3px solid var(--brandd);outline-offset:2px}
+.clock{font-family:VT323,monospace;font-size:26px;line-height:1;padding:6px 12px;border-radius:8px;background:#120b1f;border:2px solid #ff2bd6;color:#19e3ff;text-shadow:0 0 6px #19e3ff,0 0 12px #ff2bd6;white-space:nowrap}
+.main{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:16px;align-items:start}
+.stage{position:relative;border:4px solid #0f0b14;border-radius:10px;overflow:hidden;background:#0f0b14;box-shadow:0 0 0 2px var(--line)}
+canvas{display:block;width:100%;height:auto;image-rendering:pixelated;image-rendering:crisp-edges;aspect-ratio:320/208;cursor:pointer}
+.ov{position:absolute;inset:0;pointer-events:none}
+.bubble{position:absolute;transform:translate(-50%,-100%);background:#fffdf7;color:#1c1420;border:2px solid #1c1420;border-radius:4px;padding:1px 7px;font:20px/1.05 VT323,monospace;white-space:nowrap;max-width:60%;overflow:hidden;text-overflow:ellipsis;box-shadow:2px 2px 0 #1c142066}
+.bubble::after{content:"";position:absolute;left:50%;bottom:-7px;margin-left:-4px;border:4px solid transparent;border-top-color:#1c1420}
+.bubble.sys{background:#eaf6d2}
+.tag{position:absolute;transform:translate(-50%,0);background:#1c1420;color:#fff;font:18px/1 VT323,monospace;padding:1px 5px;border-radius:3px;white-space:nowrap}
+.room{position:absolute;font:17px/1 VT323,monospace;color:#fff;padding:2px 6px;border-radius:3px;white-space:nowrap;opacity:.92}
+.neon{position:absolute;transform:translate(-50%,-50%);font:clamp(18px,3vw,34px)/1 VT323,monospace;color:#19e3ff;background:#120b1fdd;border:2px solid #ff2bd6;border-radius:6px;padding:2px 10px;text-shadow:0 0 6px #19e3ff,0 0 14px #ff2bd6;white-space:nowrap}
+.note{font-size:13px;color:var(--muted);margin-top:8px}
+aside{background:var(--panel);border:2px solid var(--line);border-radius:10px;padding:14px}
+aside h2{font-size:17px;margin:0 0 2px}
+.card{background:var(--panel2);border-radius:8px;padding:12px;margin:10px 0 14px;display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px;align-items:center}
+.card canvas,.member canvas{aspect-ratio:auto;image-rendering:pixelated;background:#3a2f47;border-radius:6px;cursor:default}
+.card canvas{width:64px;height:80px}
+.card b{display:block;font-size:16px}
+.card .now{font-size:14px;color:var(--muted)}
+.cta{grid-column:1/-1;font:700 14px Inter,sans-serif;background:var(--brand);color:#14200a;border:0;border-radius:8px;padding:10px;cursor:pointer;min-height:44px}
+.list{display:grid;gap:6px;max-height:420px;overflow:auto;padding-right:2px}
+.member{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:10px;align-items:center;background:transparent;border:2px solid transparent;border-radius:8px;padding:5px 6px;color:var(--ink);font:14px Inter,sans-serif;text-align:left;cursor:pointer;width:100%}
+.member:hover{background:var(--panel2)}
+.member[aria-pressed=true]{border-color:var(--brand);background:var(--panel2)}
+.member canvas{width:36px;height:45px}
+.member small{display:block;color:var(--muted);font-size:12px}
+.chip{font-size:12px;font-weight:700;padding:2px 8px;border-radius:10px;white-space:nowrap}
+.s-work{background:#1f3a1f;color:var(--ok)}.s-coffee{background:#3a2c12;color:var(--warn)}.s-meet{background:#16303a;color:var(--info)}.s-walk{background:#3a1d1a;color:var(--crit)}
+.toast{position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#fffdf7;color:#1c1420;border:2px solid #1c1420;border-radius:6px;padding:8px 14px;font:20px/1.1 VT323,monospace;max-width:92vw;text-align:center}
+.decide{margin-top:18px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.decide div{background:var(--panel);border:2px solid var(--line);border-radius:10px;padding:12px 14px;font-size:15px}
+.decide b{display:block;margin-bottom:2px}
+@media(max-width:900px){.main{grid-template-columns:1fr}.list{max-height:none;grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}.decide{grid-template-columns:1fr}}
+@media(max-width:600px){.tabs{margin-left:0;width:100%}.tabs button{flex:1}.bubble{font-size:16px}.room{font-size:14px}.tag{font-size:15px}}
+@media(prefers-reduced-motion:reduce){.neon,.clock{text-shadow:none}}
+</style>
+
+<div class="wrap">
+  <header>
+    <div><h1>Prédio em pixel art</h1><p class="sub">Protótipo para avaliação · vista de cima, salas por setor</p></div>
+    <div class="clock" id="clock" aria-label="Hora de Brasília">--:--</div>
+    <nav class="tabs" role="tablist" aria-label="Andares">
+      <button role="tab" id="t-terreo" data-f="terreo">Térreo<span>Portaria · Equipe</span></button>
+      <button role="tab" id="t-juridico" data-f="juridico">1º andar<span>Jurídico</span></button>
+      <button role="tab" id="t-diretoria" data-f="diretoria">Cobertura<span>Diretoria</span></button>
+    </nav>
+  </header>
+  <div class="main">
+    <div>
+      <div class="stage" id="stage"><canvas id="cv" width="320" height="208" aria-label="Planta do andar com a equipe trabalhando"></canvas><div class="ov" id="ov"></div></div>
+      <p class="note">Toque num personagem ou na lista para ver o que ele está fazendo. Nomes, falas e tarefas são de exemplo.</p>
+    </div>
+    <aside aria-label="Equipe do andar">
+      <h2 id="ptitle">Equipe</h2><div class="sub" id="psub"></div>
+      <div class="card" id="card"></div>
+      <div class="list" id="list"></div>
+    </aside>
+  </div>
+  <div class="decide">
+    <div><b>Mais leve que o 3D</b>Uma imagem de 320×208 pixels ampliada; roda liso no celular e dispensa o carregamento do three.js.</div>
+    <div><b>Salas fechadas por setor</b>Cada setor tem paredes, porta, piso e móveis próprios; a equipe circula pelo corredor.</div>
+    <div><b>O fluxo de aval fica visível</b>Advogados levam pareceres ao Coordenador; documentos sobem pelo elevador até o Diretor.</div>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+{
+const T=8,COLS=40,ROWS=26,W=320,H=208;
+const cv=document.getElementById('cv'),cx=cv.getContext('2d'),ov=document.getElementById('ov');
+const cxRef={g:cx};
+const R=(x,y,w,h,c)=>{const g=cxRef.g;g.fillStyle=c;g.fillRect(x|0,y|0,w,h)};
+let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const L=(skin,hair,len,type,top,tc,bottom,bc,ex={})=>({skin,hair,len,type,top,tc,bottom,bc:bc||'#2c313a',...ex});
+
+// ---------- andares
+const FL={
+ terreo:{name:'Térreo',sub:'Portaria, sala da equipe, Suprimentos & Compras, Logística e copa',
+  rooms:[[0,0,19,10,'blue','Suprimentos & Compras','#2F6F8A',[[10,10]]],[19,0,28,10,'concrete','Logística','#B97C17',[[23,10]]],[28,0,39,10,'wood','Copa e convivência','#8A6420',[[33,10]]],[0,16,13,25,'green','Sala da equipe','#5F8A00',[[13,20]]],[15,18,25,25,'stone','Portaria','#5F6B79',[[20,18],[20,25]]]],
+  objs:[['desk',2,3],['desk',7,3],['desk',12,3],['desk',2,7],['desk',7,7],['files',16,1],['files',17,1],['printer',16,7],['plant',18,9],['board',5,0],
+   ['rack',20,1,3],['rack',24,1,3],['rack',20,4,3],['rack',24,4,3],['desk',21,7],['boxes',26,8],
+   ['counter',29,1,3],['vending',38,1],['rug',30,4,7,4],['sofa',30,4,3],['sofa',34,4,3],['ctable',32,6,2],['plant',38,9],
+   ['desk',2,19],['desk',6,19],['desk',10,19],['plant',1,24],['plant',12,24],['board',5,16],
+   ['rug',18,22,5,3],['reception',17,20,4],['plant',16,24],['plant',24,24],
+   ['cooler',27,12],['plant',1,12],['plant',38,12],['plant',26,24],['elev',35,23]],
+  pois:[['coffee',30,2],['coffee',32,2],['vending',37,2],['sofa',31,7],['sofa',35,7],['water',27,13],['printer',16,9],['window',8,12],['window',22,13]],
+  people:[
+   ['suprimentos','Suprimentos','Suprimentos & Compras',0,L('#e0ac7e','#5a3a22','short','straight','shirt','#8fbfe0','pants','',{beard:1,headset:1}),['Diligenciando pedidos','Cobrando fornecedor','Atualizando o PEP']],
+   ['comprador','Comprador','Suprimentos & Compras',1,L('#f2c9a2','#5a3a22','short','straight','tie','#33373f','pants'),['Equalizando 3 cotações','Negociando prazo','Montando o mapa comparativo']],
+   ['estoque','Estoque','Suprimentos & Compras',2,L('#f2c9a2','#c9a24b','long','ponytail','blouse','#5fae9e','pants'),['Curva ABC do mês','Conferindo giro','Ajustando cadastro']],
+   ['mrp','MRP','Suprimentos & Compras',3,L('#e0ac7e','#8a8f98','buzz','straight','shirt','#b9c0c8','pants','',{glasses:1}),['Calculando ponto de pedido','Rodando o MRP','Revendo lead time']],
+   ['contratos','Contratos','Suprimentos & Compras',4,L('#f2c9a2','#241a14','short','wavy','shirt','#5b7fa6','pants','',{headset:1}),['Medição do contrato','Minuta de aditivo','Checando o SLA']],
+   ['logistica','Logística','Logística',5,L('#95603c','#241a14','short','coily','tshirt','#d1a93f','pants','',{beard:1}),['Roteirizando cargas','Cotando frete','Agendando coleta']],
+   ['voce','Você','Sala da equipe',6,L('#c68a5e','#241a14','short','curly','shirt','#84bd00','pants'),['Bom dia, equipe!','Revisando pedidos','Pedindo uma ETC']],
+   ['u2','Usuário 2','Sala da equipe',7,L('#f2c9a2','#7a3b2a','long','wavy','blazer','#27314a','skirt'),['Lendo o parecer','Planejando a semana']],
+   ['u3','Usuário 3','Sala da equipe',8,L('#95603c','#8a8f98','medium','coily','tshirt','#9c5361','pants','',{glasses:1}),['Conferindo a Curva S','Em ligação']],
+  ]},
+ juridico:{name:'1º andar',sub:'Jurídico: Coordenador, advogados, biblioteca e sala de pareceres',
+  rooms:[[0,0,11,10,'dark','Coordenador Jurídico','#3A5200',[[6,10]]],[11,0,28,10,'grey','Advogados','#3A424D',[[19,10]]],[28,0,39,10,'dark','Biblioteca','#6B4A30',[[33,10]]],[0,15,16,25,'warm','Sala de pareceres','#2F6F8A',[[16,19]]]],
+  objs:[['shelf',1,1,3],['plant',10,1],['rug',2,6,8,3],['bossdesk',4,4,3],['armchair',3,7],['armchair',7,7],
+   ['desk',13,3],['desk',17,3],['desk',21,3],['desk',13,7],['desk',17,7],['files',26,1],['files',27,1],['printer',25,7],['plant',27,9],
+   ['shelf',29,1,3],['shelf',32,1,3],['shelf',35,1,3],['shelf',30,5,3],['shelf',34,5,3],['table',31,8,4,1],['plant',38,9],
+   ['rug',2,17,12,6],['sofa',2,18,3],['sofa',2,22,3],['table',7,19,5,2],['plant',15,24],['plant',1,24],['board',8,15],
+   ['cooler',20,12],['plant',1,12],['plant',38,12],['counter',24,24,3],['elev',35,23]],
+  pois:[['library',31,3],['library',36,3],['library',33,7],['coffee',25,23],['water',20,13],['printer',25,9],['sofa',6,18],['sofa',6,23],['window',10,12]],
+  people:[
+   ['coord','Coordenador Jurídico','Jurídico',0,L('#c68a5e','#8a8f98','short','straight','tie','#27314a','pants','',{beard:1}),['Validando parecer','Revisando riscos','Definindo estratégia']],
+   ['contratual','Adv. Contratual','Jurídico',1,L('#f2c9a2','#5a3a22','long','wavy','blazer','#33373f','skirt'),['Cláusula de multa','Minuta de fornecimento','Revisando garantias']],
+   ['trabalhista','Adv. Trabalhista','Jurídico',2,L('#e0ac7e','#241a14','short','straight','tie','#5b6672','pants'),['Riscos da terceirização','Passivo trabalhista']],
+   ['tributario','Adv. Tributário','Jurídico',3,L('#95603c','#241a14','buzz','coily','tie','#27314a','pants','',{beard:1}),['Parecer sobre ICMS-ST','Créditos de PIS/COFINS']],
+   ['societario','Adv. Societário','Jurídico',4,L('#f2c9a2','#7a3b2a','medium','bun','blazer','#33373f','pants','',{glasses:1}),['Due diligence de fornecedor','Ajuste à LGPD']],
+   ['ambiental','Adv. Ambiental','Jurídico',5,L('#c68a5e','#5a3a22','long','curly','blouse','#6ea06a','pants'),['Condicionantes da licença','Resíduos na cadeia']],
+  ],
+  flow:{from:['contratual','trabalhista','tributario','societario','ambiental'],to:'coord',say:'Parecer pronto para validação',reply:'Validado. Sobe para o Diretor.'}},
+ diretoria:{name:'Cobertura',sub:'Diretoria: sala do Diretor, reunião, lounge e terraço com letreiro',
+  rooms:[[0,0,15,11,'dark','Diretor','#8A6420',[[8,11]]],[15,0,30,11,'grey','Sala de reunião','#3A424D',[[22,11]]],[0,16,18,25,'warm','Lounge','#B97C17',[[18,20]]],[20,16,33,25,'terrace','Terraço','#4c7a2c',[[26,16]]]],
+  objs:[['shelf',1,1,3],['shelf',11,1,3],['rug',3,6,9,4],['bossdesk',6,5,3],['armchair',5,8],['armchair',9,8],['plant',1,10],['plant',14,10],
+   ['tv',21,0,4],['table',18,4,9,2],['plant',16,1],['plant',29,1],['plant',29,10],
+   ['rug',2,18,10,5],['sofa',3,18,3],['sofa',8,18,3],['ctable',5,20,3],['armchair',3,22],['armchair',10,22],['vending',17,17],['counter',13,24,3],['plant',1,24],
+   ['planter',21,17,4],['planter',28,17,4],['planter',21,24,11],['bench',23,21,3],['bench',28,21,3],
+   ['cooler',34,12],['plant',38,12],['elev',35,23]],
+  pois:[['coffee',14,23],['vending',16,18],['sofa',6,22],['terrace',24,19],['terrace',30,19],['terrace',27,22],['water',34,13]],
+  people:[
+   ['diretor','Diretor','Diretoria',0,L('#e0ac7e','#8a8f98','short','straight','tie','#33373f','pants'),['Avaliando pedidos','Aval concedido','Revendo indicadores']],
+  ],
+  guests:[[0,L('#f2c9a2','#241a14','short','straight','shirt','#eef1f4','pants'),'Planejamento'],[1,L('#e0ac7e','#7a3b2a','long','straight','blouse','#b9a7d6','skirt'),'Custos'],[2,L('#c68a5e','#8a8f98','short','straight','blazer','#27314a','pants','',{glasses:1}),'Financeiro']],
+  flow:{visitors:[L('#f2c9a2','#5a3a22','short','straight','tie','#33373f','pants'),L('#95603c','#241a14','short','coily','tshirt','#d1a93f','pants'),L('#c68a5e','#8a8f98','short','straight','tie','#27314a','pants')],names:['Comprador','Logística','Coord. Jurídico'],say:['ETC para aval','Plano de frete para aval','Parecer validado'],to:'diretor',reply:'Aval concedido ✓'}}
+};
+const FLOOR_STYLE={blue:['#b9cfdc','#adc4d3'],concrete:['#c9c3b8','#bdb6aa'],wood:['#e7b985','#d9a673'],green:['#c9dca6','#bcd197'],stone:['#ddd5c8','#cfc6b7'],dark:['#b98258','#a8734b'],grey:['#c7c6cf','#babac4'],warm:['#e2b58c','#d4a67c'],terrace:['#86b35e','#79a553'],hall:['#e3d8c7','#d6cab7']};
+
+// ---------- montagem do andar
+function build(key){
+  const f=FL[key],tile=[],walk=[];
+  for(let y=0;y<ROWS;y++){tile.push([]);walk.push([]);for(let x=0;x<COLS;x++){const b=x==0||y==0||x==COLS-1||y==ROWS-1;tile[y].push(b?'W':'hall');walk[y].push(!b);}}
+  f.rooms.forEach(([x0,y0,x1,y1,st,,,doors])=>{
+    for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){const edge=x==x0||x==x1||y==y0||y==y1;tile[y][x]=edge?'W':st;walk[y][x]=!edge;}
+    doors.forEach(([x,y])=>{tile[y][x]='D:'+st;walk[y][x]=y<ROWS-1;});
+  });
+  const objs=f.objs.map(([k,x,y,w,h])=>{const o={k,x,y,w:w||({desk:2,elev:3,files:1,rack:3,vending:1}[k]||1),h:h||({vending:2,elev:2,shelf:1}[k]||1)};
+    if(k==='table'&&!h)o.h=1;if(k==='rug')o.flat=1;
+    if(!o.flat&&k!=='board'&&k!=='tv')for(let j=0;j<o.h;j++)for(let i=0;i<o.w;i++)if(walk[y+j])walk[y+j][x+i]=false;return o;});
+  const desks=objs.filter(o=>o.k==='desk'||o.k==='bossdesk');
+  const people=f.people.map(([id,name,sector,d,look,tasks])=>{
+    const dk=desks[d],boss=dk.k==='bossdesk';
+    const sx=dk.x+(boss?1:0),sy=boss?dk.y-1:dk.y+1;walk[sy][sx]=true;
+    const p={id,name,sector,look,tasks,seat:[sx,sy],face:boss?'down':'up',px:sx*T+(boss?4:8),py:sy*T+7,state:'seated',timer:3+rnd()*12,task:tasks[0],status:'work',dir:'up',anim:0,boss,stand:boss?[sx,dk.y+2]:[sx,sy+1]};
+    if(boss)walk[dk.y+2][sx]=true;return p;});
+  return {key,f,tile,walk,objs,people,pois:f.pois.map(([t,x,y])=>({t,x,y,busy:0})),walkers:[],bubbles:[],flowT:6,guests:(f.guests||[])};
+}
+const FLOORS={};for(const k in FL)FLOORS[k]=build(k);
+
+// ---------- caminho (BFS em grade)
+function path(F,a,b){
+  const key=(x,y)=>y*COLS+x,prev=new Map([[key(a[0],a[1]),null]]),q=[a];
+  while(q.length){const [x,y]=q.shift();if(x==b[0]&&y==b[1])break;
+    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=COLS||ny>=ROWS)continue;const k=key(nx,ny);
+      if(prev.has(k)||(!F.walk[ny][nx]&&!(nx==b[0]&&ny==b[1])))continue;prev.set(k,[x,y]);q.push([nx,ny]);}}
+  const out=[];let c=[b[0],b[1]];if(!prev.has(key(c[0],c[1])))return null;
+  while(c){out.unshift([c[0]*T+4,c[1]*T+7]);c=prev.get(key(c[0],c[1]));}return out;
+}
+
+// ---------- desenho dos tiles
+function drawTiles(F){
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+    let t=F.tile[y][x];const X=x*T,Y=y*T;
+    if(t==='W'){
+      const below=y<ROWS-1&&F.tile[y+1][x]!=='W';
+      R(X,Y,T,T,'#4b3140');R(X,Y,T,1,'#7d5868');
+      if(below){const win=(y===0&&x%5===2);R(X,Y+5,T,3,win?'#9fd3e8':'#f0e2cc');R(X,Y+7,T,1,win?'#6fa6cd':'#b89b7a');if(win)R(X+3,Y+5,1,3,'#f0e2cc');}
+      continue;}
+    if(t.startsWith('D:'))t=t.slice(2);
+    const [a,b]=FLOOR_STYLE[t]||FLOOR_STYLE.hall;R(X,Y,T,T,a);
+    if(t==='wood'||t==='dark'||t==='warm'){R(X,Y+3,T,1,b);R(X,Y+7,T,1,b);R(X+((y*5)%8),Y,1,3,b);R(X+((y*5+4)%8),Y+4,1,3,b);}
+    else if(t==='terrace'){if((x+y)%2)R(X+2,Y+2,1,1,b);R(X+5,Y+5,1,1,b);}
+    else if(t==='hall'||t==='stone'||t==='concrete'){R(X,Y+7,T,1,b);R(X+7,Y,1,T,b);}
+    else{if((x+y)%2)R(X,Y,T,T,b);}
+  }
+}
+// ---------- móveis
+function drawObj(o){
+  const X=o.x*T,Y=o.y*T,w=o.w*T,h=o.h*T;
+  switch(o.k){
+  case 'rug':R(X,Y,w,h,'#9c4f3e');R(X+2,Y+2,w-4,h-4,'#b8664f');R(X+4,Y+4,w-8,h-8,'#c97b5e');break;
+  case 'desk':R(X,Y+1,w,6,'#b97a45');R(X,Y+6,w,2,'#8a5530');R(X+4,Y-3,8,6,'#e5dac3');R(X+5,Y-2,6,3,'#2e4a5c');R(X+6,Y-2,2,1,'#7fe0ff');R(X+5,Y+3,6,1,'#3a3a3a');R(X+13,Y+2,2,2,'#fffdf7');break;
+  case 'bossdesk':R(X,Y,w,7,'#7a4a2a');R(X,Y+6,w,2,'#5a3420');R(X+2,Y+1,w-4,1,'#94603a');R(X+8,Y+1,8,4,'#2e4a5c');R(X+9,Y+2,3,1,'#7fe0ff');R(X+2,Y+2,4,3,'#fffdf7');R(X+w-5,Y+2,2,2,'#84bd00');break;
+  case 'files':R(X+1,Y,6,T,'#9aa3ae');R(X+1,Y+3,6,1,'#7a838e');R(X+3,Y+1,2,1,'#5f6b79');R(X+3,Y+5,2,1,'#5f6b79');break;
+  case 'printer':R(X,Y+1,T*2-2,6,'#d6d9de');R(X+2,Y,8,2,'#fffdf7');R(X,Y+5,T*2-2,2,'#9aa3ae');R(X+10,Y+2,2,1,'#84bd00');break;
+  case 'plant':R(X+2,Y+4,4,4,'#a0522d');R(X+2,Y+4,4,1,'#c06a3a');R(X+1,Y,6,4,'#3f8f5a');R(X+2,Y-2,4,3,'#4fa86a');R(X+3,Y-3,2,2,'#62bf7c');break;
+  case 'board':R(X,Y+2,24,5,'#f4f4f0');R(X,Y+6,24,1,'#9aa3ae');for(let i=0;i<20;i+=2){R(X+2+i,Y+5-Math.round(2/(1+Math.exp(-(i-10)/3))),2,1,'#5f8a00');}break;
+  case 'tv':R(X,Y+2,w,5,'#1c1c22');R(X+2,Y+3,w-4,3,'#2f6f8a');R(X+4,Y+4,6,1,'#84bd00');R(X+12,Y+4,10,1,'#d99a2b');break;
+  case 'rack':for(let i=0;i<o.w;i++){R(X+i*T,Y,T,T,'#3d3d44');R(X+i*T+1,Y+1,6,3,['#b8864e','#a8743c','#c9955a'][(o.x+i)%3]);R(X+i*T+1,Y+5,6,2,'#a8743c');}R(X,Y,w,1,'#e07b2a');R(X,Y+4,w,1,'#e07b2a');break;
+  case 'boxes':R(X,Y+1,7,6,'#b8864e');R(X,Y+3,7,1,'#8a5530');R(X+2,Y-2,5,4,'#c9955a');break;
+  case 'counter':R(X,Y,w,7,'#dfe4ea');R(X,Y+6,w,2,'#9aa3ae');R(X+2,Y-2,5,5,'#2b2f38');R(X+3,Y+1,3,1,'#c0392b');R(X+11,Y+1,3,3,'#fffdf7');break;
+  case 'vending':R(X,Y,T,h,'#c0392b');R(X+1,Y+1,5,10,'#9fd3e8');for(let i=0;i<4;i++)R(X+2,Y+2+i*2,3,1,['#d99a2b','#84bd00','#7e6bb0','#fffdf7'][i]);R(X+6,Y+3,1,4,'#2b2f38');break;
+  case 'cooler':R(X+2,Y+3,4,5,'#eef2f6');R(X+2,Y-1,4,4,'#6fc3e8');R(X+3,Y,1,2,'#bfe8ff');break;
+  case 'sofa':R(X,Y,w,8,'#a8503c');R(X,Y,w,3,'#8a3e2e');for(let i=0;i<o.w;i++)R(X+i*T+1,Y+3,6,4,'#c9735a');break;
+  case 'armchair':R(X,Y,8,8,'#4a6a8a');R(X+1,Y+3,6,4,'#6b8fb0');break;
+  case 'ctable':R(X,Y+1,w,5,'#6b4a30');R(X+1,Y+1,w-2,1,'#8a6440');R(X+4,Y+2,3,2,'#fffdf7');break;
+  case 'table':R(X,Y,w,h,'#8a5a38');R(X+1,Y+1,w-2,1,'#a8744c');for(let i=1;i<o.w;i+=2){R(X+i*T,Y-3,6,3,'#2b313b');R(X+i*T,Y+h,6,3,'#2b313b');}break;
+  case 'shelf':R(X,Y,w,8,'#5a3e28');for(let i=0;i<w-2;i+=2)R(X+1+i,Y+1,2,5,['#7a2e2e','#27314a','#2d6a4f','#8a6a2a','#4a3a5a','#9c5361'][(i/2+o.x)%6]);break;
+  case 'reception':R(X,Y,w,7,'#5f6b79');R(X,Y,w,2,'#84bd00');R(X+4,Y+3,6,2,'#2e4a5c');break;
+  case 'planter':R(X,Y+2,w,6,'#8a5a38');for(let i=0;i<w;i+=3){R(X+i+1,Y-1,3,4,'#3f8f5a');R(X+i+2,Y-3,2,3,'#62bf7c');}break;
+  case 'bench':R(X,Y+2,w,4,'#b97a45');R(X,Y+5,w,1,'#8a5530');break;
+  case 'elev':R(X,Y,w,h,'#9aa3ae');R(X+3,Y+2,w-6,h-2,'#c3ccd6');R(X+w/2,Y+2,1,h-2,'#7a838e');R(X+w/2-2,Y,4,1,'#84bd00');break;
+  }
+}
+// ---------- personagens (8×13 px, pés em px,py)
+function drawPerson(p,px,py,{dir='down',seated=false,frame=0}={}){
+  const l=p.look,x=Math.round(px)-4,y=Math.round(py)-13;
+  if(!seated){R(x+1,y+12,6,2,'#00000033');
+    const lo=frame?1:0;
+    if(l.top==='dress'||l.bottom==='skirt'){R(x+1,y+10,6,2,l.top==='dress'?l.tc:l.bc);R(x+2,y+12-lo,1,1,l.skin);R(x+5,y+11+lo,1,2,l.skin);}
+    else{R(x+2,y+10,2,3-lo,l.bc);R(x+4,y+10,2,2+lo,l.bc);}
+    R(x+2,y+12+(lo?-0:0),2,1,'#1c1420');R(x+4,y+12,2,1,'#1c1420');}
+  // corpo
+  const body=l.tc;
+  R(x+1,y+6,6,seated?4:5,body);
+  const arm=frame&&!seated?1:0;
+  if(l.top==='tshirt'){R(x,y+6,1,2,body);R(x+7,y+6,1,2,body);R(x,y+8+arm,1,2,l.skin);R(x+7,y+8-arm,1,2,l.skin);}
+  else{R(x,y+6+arm,1,4,body);R(x+7,y+6-arm,1,4,body);R(x,y+9+arm,1,1,l.skin);R(x+7,y+9-arm,1,1,l.skin);}
+  if(dir==='down'){
+    if(l.top==='tie'){R(x+2,y+6,4,1,'#fffdf7');R(x+3,y+6,2,4,'#b5343a');}
+    if(l.top==='blazer'){R(x+3,y+6,2,3,'#fffdf7');}
+    if(l.top==='blouse'||l.top==='dress'){R(x+3,y+6,2,1,l.skin);}
+  }
+  // cabeça
+  R(x+1,y+1,6,5,l.skin);
+  const hc=l.hair,big=l.type==='curly'||l.type==='coily';
+  if(dir==='up'){R(x+1,y,6,5,hc);if(big)R(x,y-1,8,5,hc);}
+  else{
+    if(l.len!=='buzz')R(x+1,y,6,2,hc);else R(x+1,y,6,1,hc);
+    if(big){R(x,y-1,8,2,hc);R(x,y+1,1,3,hc);R(x+7,y+1,1,3,hc);}
+    if(dir==='down'){R(x+2,y+3,1,1,'#2a1e1a');R(x+5,y+3,1,1,'#2a1e1a');if(l.glasses)R(x+1,y+3,6,1,'#2a1e1a'),R(x+2,y+3,1,1,'#9fd3e8'),R(x+5,y+3,1,1,'#9fd3e8');if(l.beard)R(x+2,y+5,4,1,hc);}
+    else{const e=dir==='right'?5:2;R(x+e,y+3,1,1,'#2a1e1a');R(x+(dir==='right'?1:5),y+1,2,3,hc);}
+  }
+  const side=l.len==='long'?6:l.len==='medium'?3:l.len==='short'?1:0;
+  if(side&&dir!=='up'){R(x+1,y+2,1,side,hc);R(x+6,y+2,1,side,hc);}
+  if(side&&dir==='up'&&l.len!=='short')R(x+1,y+5,6,side-2,hc);
+  if(l.type==='bun')R(x+3,y-2,2,2,hc);
+  if(l.type==='ponytail'&&dir!=='down')R(x+3,y+5,2,3,hc);
+  if(l.headset){R(x,y+2,1,2,'#2b2f38');R(x+7,y+2,1,2,'#2b2f38');if(dir==='down')R(x+6,y+4,1,2,'#2b2f38');}
+}
+// ---------- simulação
+let cur=null,sel=null,toastT=null;
+const STATUS={work:['Trabalhando','s-work'],coffee:['No café','s-coffee'],meet:['Em conversa','s-meet'],walk:['Andando','s-walk']};
+function say(F,who,text,sys){F.bubbles=F.bubbles.filter(b=>b.who!==who);F.bubbles.push({who,text,t:3.6,sys});if(F.bubbles.length>4)F.bubbles.shift();}
+function sendTo(F,p,tile,onArrive){const pts=path(F,[Math.round((p.px-4)/T),Math.round((p.py-7)/T)],tile);if(!pts){onArrive&&onArrive();return;}p.route=pts;p.onArrive=onArrive;p.state='walking';}
+function stepWalk(p,dt){
+  if(!p.route||!p.route.length){p.state='idle';const f=p.onArrive;p.onArrive=null;f&&f();return;}
+  const [tx,ty]=p.route[0],dx=tx-p.px,dy=ty-p.py,d=Math.hypot(dx,dy),sp=26*dt;
+  if(Math.abs(dx)>Math.abs(dy))p.dir=dx>0?'right':'left';else if(d>0.1)p.dir=dy>0?'down':'up';
+  if(d<=sp){p.px=tx;p.py=ty;p.route.shift();}else{p.px+=dx/d*sp;p.py+=dy/d*sp;}
+  p.anim+=dt;
+}
+function tick(F,dt){
+  const standing=F.people.filter(p=>p.state!=='seated').length;
+  F.people.forEach(p=>{
+    if(p.state==='seated'){p.timer-=dt;
+      if(p.timer<=0){
+        if(rnd()<0.45||p.boss||standing>F.people.length*0.3){p.task=p.tasks[(rnd()*p.tasks.length)|0];if(rnd()<0.6)say(F,p.id,p.task+'…');p.timer=6+rnd()*10;}
+        else{const free=F.pois.filter(o=>!o.busy);if(!free.length){p.timer=5;return;}const poi=free[(rnd()*free.length)|0];poi.busy=1;p.poi=poi;
+          p.px=p.stand[0]*T+4;p.py=p.stand[1]*T+7;p.status=poi.t==='coffee'||poi.t==='vending'||poi.t==='water'?'coffee':poi.t==='sofa'?'meet':'walk';
+          sendTo(F,p,[poi.x,poi.y],()=>{p.state='atpoi';p.timer=3+rnd()*4;p.dir='up';
+            const L2={coffee:'Pausa para o café',vending:'Um lanche rápido',water:'Água',sofa:'Alinhando com o time',printer:'Imprimindo o relatório',library:'Consultando a doutrina',window:'Pensando…',terrace:'Respirando um pouco'};if(rnd()<0.7)say(F,p.id,L2[poi.t]||'…');});}
+      }}
+    else if(p.state==='walking')stepWalk(p,dt);
+    else if(p.state==='atpoi'){p.timer-=dt;if(p.timer<=0){p.poi&&(p.poi.busy=0);p.status='walk';sendTo(F,p,p.stand,()=>{p.state='seated';p.status='work';p.px=p.seat[0]*T+(p.boss?4:8);p.py=p.seat[1]*T+7;p.dir=p.face;p.timer=8+rnd()*14;});}}
+    else if(p.state==='busy')stepWalk(p,dt);
+  });
+  // fluxo de aval
+  const fl=F.f.flow;if(fl){F.flowT-=dt;if(F.flowT<=0){F.flowT=22+rnd()*10;flow(F,fl);}}
+  F.walkers.forEach(w=>stepWalk(w,dt));F.walkers=F.walkers.filter(w=>!w.gone);
+  F.bubbles.forEach(b=>b.t-=dt);F.bubbles=F.bubbles.filter(b=>b.t>0);
+}
+function flow(F,fl){
+  const boss=F.people.find(p=>p.id===fl.to);
+  if(fl.from){const c=F.people.filter(p=>fl.from.includes(p.id)&&p.state==='seated');if(!c.length)return;const p=c[(rnd()*c.length)|0];
+    p.px=p.stand[0]*T+4;p.py=p.stand[1]*T+7;p.status='walk';p.state='busy';
+    sendTo(F,p,boss.stand,()=>{p.state='busy';p.dir='up';say(F,p.id,fl.say,1);setTimeout(()=>{say(F,boss.id,fl.reply,1);boss.task='Validando parecer';},1400);
+      setTimeout(()=>{sendTo(F,p,p.stand,()=>{p.state='seated';p.status='work';p.px=p.seat[0]*T+8;p.py=p.seat[1]*T+7;p.dir='up';p.timer=10;});p.state='busy';},3200);});p.state='busy';}
+  else{const i=(rnd()*fl.visitors.length)|0,v={id:'v'+Date.now(),name:fl.names[i],look:fl.visitors[i],px:36*T+4,py:22*T+7,dir:'up',anim:0};F.walkers.push(v);
+    say(F,v.id,'Subindo com um documento');
+    sendTo(F,v,boss.stand,()=>{v.dir='up';say(F,v.id,fl.say[i],1);setTimeout(()=>say(F,boss.id,fl.reply,1),1400);
+      setTimeout(()=>sendTo(F,v,[36,22],()=>{v.gone=1;}),3400);});}
+}
+
+// ---------- render
+function render(F){
+  drawTiles(F);
+  const draw=[];F.objs.forEach(o=>{if(o.flat)drawObj(o);else draw.push({y:(o.y+o.h)*T-(o.k==='desk'?6:0),f:()=>drawObj(o)});});
+  F.guests.forEach(([i,look,name],k)=>{const tb=F.objs.find(o=>o.k==='table'&&o.w===9);if(!tb)return;const gx=(tb.x+1+k*3)*T+4,gy=tb.y*T-1;draw.push({y:gy,f:()=>drawPerson({look},gx,gy,{dir:'down',seated:true})});});
+  F.people.forEach(p=>{const seated=p.state==='seated';
+    draw.push({y:p.py+(seated&&!p.boss?-8:seated?-1:0),f:()=>{if(sel===p.id){R(Math.round(p.px)-5,Math.round(p.py)-1,10,3,'#f0d24a');}
+      if(seated&&!p.boss){R(p.px-4,p.py-4,8,4,'#b5523d');}
+      drawPerson(p,p.px,p.py-(seated&&!p.boss?2:0),{dir:seated?p.face:p.dir,seated,frame:p.state==='walking'||p.state==='busy'&&p.route&&p.route.length?((p.anim*6)|0)%2:0});
+      if(seated&&!p.boss){R(p.px-4,p.py-1,8,2,'#8a3e2e');}}});});
+  F.walkers.forEach(v=>draw.push({y:v.py,f:()=>drawPerson(v,v.px,v.py,{dir:v.dir,frame:((v.anim*6)|0)%2})}));
+  draw.sort((a,b)=>a.y-b.y).forEach(d=>d.f());
+  // sobreposições HTML
+  let h='';
+  F.f.rooms.forEach(r=>{h+=`<div class="room" style="left:${(r[0]+1)*T/W*100}%;top:${(r[1]+(r[1]===0?1.05:1.05))*T/H*100}%;background:${r[6]}">${r[5]}</div>`;});
+  if(F.key==='diretoria'){h+=`<div class="neon" style="left:${26.5*T/W*100}%;top:${17.2*T/H*100}%">${clockText()}</div>`;}
+  const all=[...F.people,...F.walkers];
+  F.bubbles.forEach(b=>{const p=all.find(q=>q.id===b.who);if(!p)return;h+=`<div class="bubble${b.sys?' sys':''}" style="left:${p.px/W*100}%;top:${(p.py-15)/H*100}%">${esc(b.text)}</div>`;});
+  const sp=F.people.find(p=>p.id===sel);if(sp&&!F.bubbles.some(b=>b.who===sel))h+=`<div class="tag" style="left:${sp.px/W*100}%;top:${(sp.py-24)/H*100}%">${esc(sp.name)}</div>`;
+  ov.innerHTML=h;
+}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function clockText(){const d=new Date(),tz={timeZone:'America/Sao_Paulo'};return d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',...tz})+' · '+d.toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit',...tz}).replace('.','').toUpperCase();}
+
+// ---------- painel
+const portraits={};
+function face(p){if(portraits[p.id])return portraits[p.id];const c=document.createElement('canvas');c.width=10;c.height=12;const g=c.getContext('2d');
+  const old=cxRef.g;cxSwap(g);try{drawPerson(p,5,13,{dir:'down',seated:true});}finally{cxSwap(old);}return portraits[p.id]=c.toDataURL();}
+function cxSwap(g){cxRef.g=g;}
+function panel(){
+  const F=cur;document.getElementById('ptitle').textContent='Equipe · '+F.f.name;document.getElementById('psub').textContent=F.f.sub;
+  const p=F.people.find(q=>q.id===sel)||F.people[0];sel=p.id;
+  const st=STATUS[p.status]||STATUS.work;
+  document.getElementById('card').innerHTML=`<img alt="" src="${face(p)}" style="width:64px;height:77px;image-rendering:pixelated;background:#3a2f47;border-radius:6px"><div><b>${esc(p.name)}</b><span class="chip ${st[1]}">${st[0]}</span><div class="now">Agora: ${esc(p.task)}</div><div class="now">${esc(p.sector)}</div></div><button class="cta" id="ask">Solicitar trabalho a ${esc(p.name.split(' ')[0]==='Adv.'?p.name:p.name)}</button>`;
+  document.getElementById('list').innerHTML=F.people.map(q=>{const s=STATUS[q.status]||STATUS.work;return `<button class="member" data-id="${q.id}" aria-pressed="${q.id===sel}"><img alt="" src="${face(q)}" style="width:36px;height:43px;image-rendering:pixelated;background:#3a2f47;border-radius:6px"><span>${esc(q.name)}<small>${esc(q.task)}</small></span><span class="chip ${s[1]}">${s[0]}</span></button>`;}).join('');
+  document.getElementById('ask').onclick=()=>toast('No portal, isto abre a guia lateral com '+p.name+' já escolhido.');
+}
+function toast(t){const el=document.getElementById('toast');el.textContent=t;el.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>el.hidden=true,3200);}
+document.getElementById('list').addEventListener('click',e=>{const b=e.target.closest('.member');if(!b)return;sel=b.dataset.id;const p=cur.people.find(q=>q.id===sel);say(cur,p.id,p.task+'…');panel();});
+cv.addEventListener('click',e=>{const r=cv.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*W,y=(e.clientY-r.top)/r.height*H;
+  let best=null,bd=14;cur.people.forEach(p=>{const d=Math.hypot(p.px-x,p.py-6-y);if(d<bd){bd=d;best=p;}});if(best){sel=best.id;say(cur,best.id,best.task+'…');panel();}});
+
+function setFloor(k){cur=FLOORS[k];sel=null;document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.f===k));panel();
+  try{history.replaceState(null,'','#'+k)}catch(e){}
+  if(k==='terreo'&&!cur.entered){cur.entered=1;const me=cur.people.find(p=>p.id==='voce');me.state='busy';me.px=20*T+4;me.py=24*T+7;me.dir='up';say(cur,'voce','Bom dia, equipe!',1);
+    sendTo(cur,me,me.stand,()=>{me.state='seated';me.status='work';me.px=me.seat[0]*T+8;me.py=me.seat[1]*T+7;me.dir='up';me.timer=8;});me.state='busy';}}
+document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setFloor(b.dataset.f);});
+
+let last=performance.now(),pt=0;
+function loop(t){const dt=Math.min(.05,(t-last)/1000);last=t;for(const k in FLOORS)tick(FLOORS[k],dt);render(cur);pt+=dt;if(pt>1){pt=0;panel();document.getElementById('clock').textContent=clockText();}requestAnimationFrame(loop);}
+// pré-aquecimento: deixa a rotina rodar alguns segundos para abrir com gente circulando
+for(const k in FLOORS)for(let i=0;i<120;i++)tick(FLOORS[k],0.05);
+const start=(location.hash||'').slice(1);setFloor(FLOORS[start]?start:'terreo');document.getElementById('clock').textContent=clockText();
+requestAnimationFrame(loop);
+window.addEventListener('hashchange',()=>{const k=location.hash.slice(1);if(FLOORS[k]&&cur.key!==k)setFloor(k);});
+}
+</script>
