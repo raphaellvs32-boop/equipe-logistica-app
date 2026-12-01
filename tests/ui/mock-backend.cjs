@@ -129,12 +129,13 @@ class MockBackend {
       this.docs.push(d);
       return send(200, { doc: this.full(d) });
     }
-    const m = path.match(/^\/api\/docs\/([^/]+)(?:\/(validate|approve|return|retry))?$/);
+    const m = path.match(/^\/api\/docs\/([^/]+)(?:\/(validate|approve|return|retry|run))?$/);
     if (m) {
       const d = this.docs.find((x) => x.id === decodeURIComponent(m[1]));
       if (!d) return send(404, { error: 'Documento não encontrado.' });
       const act = m[2];
       if (!act && method === 'GET') return send(200, { doc: this.full(d) });
+      if (act === 'run') return send(200, { doc: this.full(d) }); // a geração simulada avança pelo relógio
       const now = new Date().toISOString();
       if (act === 'retry') {
         if (d.status !== 'erro') return send(409, { error: 'Só é possível tentar de novo um pedido com erro.' });

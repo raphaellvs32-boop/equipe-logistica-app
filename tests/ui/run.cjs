@@ -50,13 +50,14 @@ async function setup(browser, { width = 1366, height = 820, mode = 'stub', mock 
     if (/status of 409/.test(t) && /\/(validate|approve)$/.test(loc)) return;  // 409 self_approval
     if (/status of 400/.test(t) && /\/api\/requests$/.test(loc)) return;      // 400 search_off
     if (/status of 404/.test(t) && OPTIONAL.some((o) => loc.includes(o))) return; // módulo de outro dono ainda ausente
-    if (mode === 'no3d' && /engine\.js/.test(loc)) return;
+    if (mode === 'no3d' && /engine\.js|characters\.js|vendor\/three/.test(loc)) return;
     errors.push(t + (loc ? ' @ ' + loc : ''));
   });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   await page.route('**/mockapi/**', (route) => mock.handle(route));
   if (mode === 'no3d') {
-    await page.route('**/js/scene/engine.js', (r) => r.fulfill({ status: 404, body: 'sem 3D' }));
+    // sem 3D de verdade: nem motor, nem personagens, nem three.js
+    for (const pat of ['**/js/scene/engine.js', '**/js/scene/characters.js', '**/vendor/three/**']) await page.route(pat, (r) => r.fulfill({ status: 404, body: 'sem 3D' }));
   } else if (!HAS_ENGINE || mode === 'stub') {
     await page.route('**/js/scene/engine.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(path.join(__dirname, 'stub-engine.js'), 'utf8') }));
   }

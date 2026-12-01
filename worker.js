@@ -157,13 +157,14 @@ export default {
       if (method === "POST" && path === "/api/requests") return reply(await createRequest(request, env, ctx, user));
       if (method === "POST" && path === "/api/tts") return reply(await tts(request, env, user, cors));
 
-      const m = path.match(/^\/api\/docs\/([A-Za-z0-9_-]{6,40})(?:\/(validate|approve|return|retry))?$/);
+      const m = path.match(/^\/api\/docs\/([A-Za-z0-9_-]{6,40})(?:\/(validate|approve|return|retry|run))?$/);
       if (m) {
         let doc = await getDoc(env, m[1]);
         if (!doc) return send({ error: "Documento não encontrado.", code: "not_found" }, 404);
         doc = await expireIfStale(env, doc);
         if (method === "GET" && !m[2]) return send({ doc });
         if (method === "POST" && m[2] === "retry") return reply(await retry(env, ctx, user, doc));
+        if (method === "POST" && m[2] === "run") return reply(await runRoute(env, doc));
         if (method === "POST" && m[2]) return reply(await transition(request, env, user, doc, m[2]));
       }
       return send({ error: "Rota não encontrada.", code: "not_found" }, 404);
@@ -455,7 +456,7 @@ async function createRequest(request, env, ctx, user) {
     await env.DB.put("att:" + id, JSON.stringify(att.list.map(({ name, mediaType, data }) => ({ name, mediaType, data }))), { expirationTtl: 7 * 86400 });
   }
   await saveDoc(env, doc);
-  defer(ctx, runGeneration(env, id));
+  // a geração roda em POST /api/docs/:id/run (ver runRoute): waitUntil só dura ~30 s após a resposta
   return [{ doc }, 200];
 }
 
@@ -473,8 +474,20 @@ async function retry(env, ctx, user, doc) {
   doc.updatedAt = now;
   doc.history.push({ action: "retry", by: user.n, email: user.e, at: now });
   await saveDoc(env, doc);
-  defer(ctx, runGeneration(env, doc.id));
   return [{ doc }, 200];
+}
+
+// Executa a geração dentro desta requisição, que o navegador mantém aberta (sem o limite do waitUntil).
+// Trava em KV evita duas gerações simultâneas do mesmo documento; se a aba fechar no meio,
+// o documento fica "gerando" e vira "erro" após STALE_MINUTES, liberando o "Tentar de novo".
+async function runRoute(env, doc) {
+  if (doc.status !== "gerando") return [{ doc }, 200];
+  const lockKey = "run:" + doc.id;
+  if (await env.DB.get(lockKey)) return [{ doc, running: true }, 202];
+  await env.DB.put(lockKey, "1", { expirationTtl: STALE_MINUTES * 60 });
+  try { await runGeneration(env, doc.id); }
+  finally { await env.DB.delete(lockKey); }
+  return [{ doc: await getDoc(env, doc.id) }, 200];
 }
 
 function defer(ctx, promise) {

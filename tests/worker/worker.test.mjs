@@ -111,7 +111,7 @@ async function generateDoc(env, token, body, aiResponses = [aiText("Status: RASC
   const r = await call(env, "POST", "/api/requests", { token, ctx, body: { agent: "suprimentos", docType: "etc", kind: "documento", output: "word", desc: "Comprar válvulas", ...body } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.doc.status, "gerando");
-  await ctx.flush();
+  await call(env, "POST", "/api/docs/" + r.data.doc.id + "/run", { token });
   const g = await call(env, "GET", "/api/docs/" + r.data.doc.id, { token });
   return g.data.doc;
 }
@@ -193,11 +193,15 @@ test("pedido assíncrono: responde 'gerando' na hora e termina em pendente_diret
   assert.equal(r.data.doc.status, "gerando");
   assert.equal(r.data.doc.createdBy, "ana@empresa.com.br");
   assert.equal(r.data.doc.createdByName, "Ana");
-  assert.equal(ctx.promises.length, 1, "geração em ctx.waitUntil");
+  assert.equal(ctx.promises.length, 0, "a geração não depende de ctx.waitUntil");
+  const running = call(env, "POST", "/api/docs/" + r.data.doc.id + "/run", { token });
+  await new Promise((res) => setTimeout(res, 20));
   const before = await call(env, "GET", "/api/docs/" + r.data.doc.id, { token });
   assert.equal(before.data.doc.status, "gerando");
+  const dup = await call(env, "POST", "/api/docs/" + r.data.doc.id + "/run", { token });
+  assert.equal(dup.status, 202, "segunda chamada de /run não gera de novo");
   open();
-  await ctx.flush();
+  assert.equal((await running).status, 200);
   const after = await call(env, "GET", "/api/docs/" + r.data.doc.id, { token });
   assert.equal(after.data.doc.status, "pendente_diretor");
   assert.match(after.data.doc.md, /RASCUNHO/);
@@ -249,7 +253,7 @@ test("erro da IA → status erro → retry → pendente", async () => {
   assert.equal(r.status, 200);
   assert.equal(r.data.doc.status, "gerando");
   assert.equal(r.data.doc.error, undefined);
-  await ctx.flush();
+  await call(env, "POST", "/api/docs/" + doc.id + "/run", { token });
   const g = await call(env, "GET", "/api/docs/" + doc.id, { token });
   assert.equal(g.data.doc.status, "pendente_diretor");
   assert.equal((await call(env, "POST", "/api/docs/" + doc.id + "/retry", { token })).status, 409);
@@ -553,7 +557,6 @@ test("limite de uso: login por IP (8 falhas → 429) e gerações por usuário",
     const r = await call(env, "POST", "/api/requests", { token, ctx, body: { agent: "mrp", desc: "pedido " + i } });
     assert.equal(r.status, 200);
   }
-  await ctx.flush();
   const over = await call(env, "POST", "/api/requests", { token, body: { agent: "mrp", desc: "mais um" } });
   assert.equal(over.status, 429);
   assert.equal(over.data.code, "rate_limited");

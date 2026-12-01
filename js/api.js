@@ -79,3 +79,9 @@ export const api = {
     return r.blob();
   },
 };
+
+// Dispara a geração de um pedido. A chamada fica aberta enquanto a IA trabalha
+// (o Worker gera dentro dela); o andamento chega pela consulta periódica de /api/docs/:id.
+export function startRun(id) {
+  api.json('POST', `/api/docs/${encodeURIComponent(id)}/run`).catch(() => {});
+}

@@ -1,6 +1,6 @@
 // Visualizador de documento: conteúdo, fontes, histórico e ações (validar, aval, devolver, baixar).
 import { OUTPUTS } from '../config.js';
-import { api } from '../api.js';
+import { api, startRun } from '../api.js';
 import { h, esc, openDialog, toast, fmtDate, agentById, agentName, statusChip } from './dom.js';
 import { scene } from './scene-bridge.js';
 import { docs } from './docs.js';
@@ -184,6 +184,7 @@ export async function openViewer(id) {
     try {
       const j = await api.json('POST', `/api/docs/${encodeURIComponent(doc.id)}/retry`);
       doc = j.doc || doc; docs.put(doc); render();
+      startRun(doc.id);
       toast('Nova tentativa iniciada.', 'info');
     } catch (e) { busy(false); toast(e.message, 'crit'); }
   }

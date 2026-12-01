@@ -1,59 +1,89 @@
 # Prédio — Logística, Suprimentos & Planejamento Integrado
 
-Portal com login onde a equipe trabalha num prédio 3D. Cada especialista é um agente de IA que gera documentos, e todo documento passa por aval antes do download.
+Portal com login onde a equipe trabalha num prédio 3D. Cada especialista é um agente de IA que gera documentos, pesquisas, áudios e vídeos, e todo trabalho passa por aval antes do download.
 
-| Andar | Quem fica lá |
+| Andar | Setores |
 |---|---|
-| **Cobertura · Diretoria** | Diretor (aval final de todos os documentos) |
-| **1º andar · Jurídico** | Coordenador Jurídico + 5 advogados (Contratual, Trabalhista, Tributário, Societário & Compliance, Ambiental) |
-| **Térreo · Equipe** | 15 especialistas de Suprimentos, Logística, Planejamento, Custos, Técnico & Qualidade |
+| **Cobertura** | Diretoria (aval final), sala de reunião, lounge e letreiro neon com hora e data |
+| **2º andar** | Planejamento & Dados, Financeiro & Custos, Técnico & Qualidade, Comunicação & Documentação |
+| **1º andar** | Jurídico: Coordenador + 5 advogados (validam pareceres antes do Diretor) |
+| **Térreo** | Portaria, sala da equipe (mesas das 3 pessoas), Suprimentos & Compras e Logística |
 
-**Fluxo:** gerar documento → (parecer de advogado: validação do Coordenador Jurídico) → aval do Diretor → download em Word / PDF / Excel / PowerPoint / HTML.
-Até 3 pessoas, todas com acesso total: qualquer uma pode gerar, validar, dar aval ou devolver. O histórico registra quem fez cada passo.
+**Fluxo:** pedido na guia lateral → o especialista gera em segundo plano ("Gerando…") → parecer de advogado passa pelo Coordenador Jurídico → aval do Diretor → download em Word, Excel, PowerPoint, HTML, PDF, áudio (MP3) ou vídeo (WebM com slides narrados).
+Até 3 pessoas, todas com acesso total. Quem aprova o próprio documento precisa confirmar, e o histórico registra "(autoaprovado)".
 
-## Arquivos
+## Estrutura
 
-- **`index.html`** — o site (GitHub Pages). Login, prédio 3D, painel de documentos e download.
-- **`worker.js`** — backend (Cloudflare Worker): login, sessões, documentos (KV) e chamada à IA. **A chave da API fica só aqui.**
-- **`tools/gerar-usuario.html`** — gera os usuários e senhas (com hash) sem que a senha saia do seu navegador.
+| Caminho | Conteúdo |
+|---|---|
+| `index.html`, `css/`, `js/app.js`, `js/api.js`, `js/ui/` | Interface: login, criação de personagem, configurações, guia lateral, visualizador |
+| `js/scene/` | Prédio 3D (`engine.js`, `building.js`, `props.js`, `nav.js`, `neon.js`) e personagens (`characters.js`, `life.js`) |
+| `js/markdown.js`, `js/export/` | Conversão e exportação dos documentos |
+| `js/config.js` | Andares, setores, especialistas e aparência de cada um |
+| `vendor/` | Bibliotecas com versão fixa (three.js, docx, xlsx, pptxgenjs), sem depender de CDN |
+| `worker.js` | Backend (Cloudflare Worker): login, documentos, IA e voz. **As chaves ficam só aqui.** |
+| `tools/gerar-usuario.html` | Cadastra os e-mails e senhas (com hash) sem a senha sair do seu navegador |
+| `docs/ARQUITETURA.md` | Contratos entre os módulos e a API |
+| `tests/` | Testes de cada parte |
 
----
+## 1. Backend (Cloudflare Worker) — plano grátis
 
-## 1. Backend (Cloudflare Worker) — grátis
-
-1. Em https://dash.cloudflare.com → **Workers & Pages → Create → Worker**, nome ex.: `predio-ia` → **Deploy**.
-2. **Edit code**: apague o exemplo, cole todo o `worker.js` → **Deploy**.
-3. **Banco de documentos (KV):** em **Storage & Databases → KV → Create**, nome `predio-docs`. Depois, no Worker: **Settings → Bindings → Add → KV namespace**, *Variable name* = `DB`, namespace = `predio-docs`.
-4. **Usuários:** abra `tools/gerar-usuario.html` no navegador (duplo clique no arquivo), cadastre as até 3 pessoas e copie o resultado.
-5. No Worker, **Settings → Variables and Secrets**, adicione:
+1. https://dash.cloudflare.com → **Workers & Pages → Create → Worker**, nome ex.: `predio-ia` → **Deploy** → **Edit code**: cole todo o `worker.js` → **Deploy**.
+2. **KV:** **Storage & Databases → KV → Create** (`predio-docs`). No Worker: **Settings → Bindings → Add → KV namespace**, *Variable name* = `DB`.
+3. **Usuários:** abra `tools/gerar-usuario.html` no navegador, cadastre até 3 pessoas (e-mail, nome, senha) e copie o resultado.
+4. Em **Settings → Variables and Secrets**:
 
 | Nome | Tipo | Valor |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | Secret | sua chave da API Anthropic |
-| `SESSION_SECRET` | Secret | um texto aleatório longo (ex.: 40+ caracteres) |
-| `USERS` | Secret | o JSON copiado do passo 4 |
-| `ALLOW_ORIGIN` | Text | `https://SEU-USUARIO.github.io` (restringe quem pode chamar o Worker) |
-| `MODEL` | Text | opcional — padrão `claude-opus-5-5` |
+| `ANTHROPIC_API_KEY` | Secret | chave da API Anthropic (obrigatória) |
+| `SESSION_SECRET` | Secret | texto aleatório longo, 40+ caracteres (obrigatório) |
+| `USERS` | Secret | JSON do passo 3 (obrigatório) |
+| `ALLOW_ORIGIN` | Text | `https://SEU-USUARIO.github.io` (recomendado) |
+| `MODEL` | Text | opcional; padrão `claude-opus-5-5` |
+| `ENABLE_WEB_SEARCH` | Text | `1` libera "Pesquisa na web" (cada busca tem custo extra na API) |
+| `TTS_API_KEY` | Secret | chave do Google Cloud Text-to-Speech; sem ela, áudio fica indisponível e o vídeo sai sem narração |
+| `TTS_VOICE` | Text | opcional; padrão `pt-BR-Neural2-B` |
 
-6. Copie a URL do Worker (ex.: `https://predio-ia.SEU-SUBDOMINIO.workers.dev`).
+5. Copie a URL do Worker (ex.: `https://predio-ia.SEU-SUBDOMINIO.workers.dev`).
 
 ## 2. Site (GitHub Pages)
 
-1. No repositório: **Settings → Pages → Deploy from a branch**, branch `main`, pasta `/ (root)` → **Save**.
-2. Opcional: em `index.html`, preencha `const DEFAULT_BACKEND = 'https://...workers.dev';` para ninguém precisar digitar a URL no login.
-3. Abra o site, informe a URL do Worker em **Servidor** (só na primeira vez) e entre com usuário e senha.
-
-## Trocar ou incluir pessoas
-
-Gere de novo a lista em `tools/gerar-usuario.html` e substitua o secret `USERS`. Para derrubar todas as sessões abertas, troque o `SESSION_SECRET`.
+1. **Settings → Pages → Deploy from a branch**, branch `main`, pasta `/ (root)`.
+2. Opcional: em `js/config.js`, preencha `DEFAULT_BACKEND` com a URL do Worker.
+3. Abra o site, informe a URL do Worker em **Servidor** (só na primeira vez) e entre com e-mail e senha. No primeiro acesso, cada pessoa cria o seu personagem.
 
 ## Instruções dos agentes
 
-Os perfis ficam no topo do `worker.js` (`PROJECT_CONTEXT`, `JURIDICO_CONTEXT` e `AGENTS`). É ali que entram as instruções do Projeto no claude.ai. Depois de editar, faça **Deploy** de novo no Cloudflare.
+Os perfis ficam num bloco único no topo do `worker.js` (`PROJECT_CONTEXT`, `JURIDICO_CONTEXT`, `AGENTS`). É ali que entram as instruções do Projeto no claude.ai. Depois de editar, faça **Deploy** de novo.
+
+## Testes
+
+```bash
+node tests/worker/worker.test.mjs
+```
+
+```bash
+LANG=C.UTF-8 node tests/ui/run.cjs
+```
+
+```bash
+LANG=C.UTF-8 node tests/export/run.cjs
+```
+
+```bash
+node tests/characters/run.cjs
+```
+
+```bash
+node tests/scene/run.cjs
+```
+
+Os testes de navegador usam Playwright e um backend simulado; nenhum chama a API real.
 
 ## Observações
 
-- **Custo:** cada geração consome tokens da sua conta da API Anthropic (Claude Opus 5.5: US$ 4 por milhão de tokens de entrada e US$ 20 por milhão de saída).
-- **Rascunho:** documentos saem como `RASCUNHO — pendente de validação e aval do Diretor`, com `[a preencher]` onde falta dado. No arquivo baixado após o aval, essa linha vira `APROVADO — aval de <nome> em <data> (registrado no portal)`.
-- **Segurança:** senhas guardadas só como hash (PBKDF2); sessão expira em 12 h; após 8 senhas erradas o IP fica bloqueado por 15 min. Se a chave da API vazar, revogue em https://console.anthropic.com.
-- **3D:** carregado de CDN. Se não carregar, login e documentos continuam funcionando.
+- **Custo:** cada geração consome tokens da API Anthropic (Claude Opus 5.5: US$ 4 por milhão de tokens de entrada, US$ 20 por milhão de saída). Busca na web e voz têm custo próprio.
+- **Geração:** roda dentro de uma chamada que o navegador mantém aberta (`/api/docs/:id/run`), porque o Cloudflare encerra trabalho em segundo plano cerca de 30 s após a resposta. Se a aba fechar no meio, o pedido vira "erro" em até 10 min e o botão "Tentar de novo" resolve.
+- **Rascunho:** documentos saem como `RASCUNHO — pendente de validação e aval do Diretor`, com `[a preencher]` onde falta dado. No arquivo aprovado, essa linha vira `APROVADO — aval de <nome> em <data> (registrado no portal)`.
+- **Vídeo:** funciona no Chrome, Edge e Firefox de computador; no Safari/iOS pode não funcionar.
+- **Segurança:** senhas só como hash (PBKDF2); sessão de 12 h, ou 30 dias com "Manter conectado"; bloqueio após 8 senhas erradas por 15 min. Para derrubar todas as sessões, troque o `SESSION_SECRET`. Se a chave vazar, revogue em https://console.anthropic.com.

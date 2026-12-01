@@ -1,6 +1,6 @@
 // Guia lateral: andares + abas Solicitar / Pesquisar / Pedidos.
 import { FLOORS, SECTORS, AGENTS, DOCTYPES, OUTPUTS, STATUS } from '../config.js';
-import { api } from '../api.js';
+import { api, startRun } from '../api.js';
 import { h, $, $$, toast, fmtDate, agentById, agentName, statusChip } from './dom.js';
 import { scene } from './scene-bridge.js';
 import { docs } from './docs.js';
@@ -146,6 +146,7 @@ export function mountSidebar({ openDoc }) {
       if (attachments?.length) body.attachments = attachments;
       const { doc } = await api.json('POST', '/api/requests', body);
       docs.put({ output: body.output, ...doc });
+      startRun(doc.id);
       desc.value = ''; descCount.textContent = '0/4000'; files = []; renderFiles();
       toast(`Pedido enviado — ${a.name} está trabalhando nele.`, 'ok');
       selectTab('pedidos');
@@ -265,6 +266,7 @@ export function mountSidebar({ openDoc }) {
     try {
       const { doc } = await api.json('POST', `/api/docs/${encodeURIComponent(id)}/retry`);
       docs.put(doc);
+      startRun(doc.id);
       toast('Nova tentativa iniciada.', 'info');
     } catch (e) { toast('Não foi possível tentar de novo: ' + e.message, 'crit'); if (btn) btn.disabled = false; }
   }
