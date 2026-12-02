@@ -387,6 +387,7 @@ function summary(doc) {
     dueDate: doc.dueDate || null, priority: doc.priority || "media",
     assignee: doc.assignee || null, assigneeName: doc.assigneeName ? String(doc.assigneeName).slice(0, 60) : null,
     version: doc.version || 1, projectId: doc.projectId || null, part: !!doc.part,
+    messages: Array.isArray(doc.thread) ? doc.thread.length : 0,
   }, ["title", "createdByName", "assigneeName"]);
 }
 async function saveDoc(env, doc) {
