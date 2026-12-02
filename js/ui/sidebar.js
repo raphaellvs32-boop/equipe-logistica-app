@@ -1,7 +1,10 @@
 // Guia lateral: andares + abas Solicitar / Pesquisar / Pedidos / Equipe.
 import { FLOORS, SECTORS, AGENTS, DOCTYPES, OUTPUTS, STATUS } from '../config.js';
 import { api, startRun } from '../api.js';
-import { h, $, $$, toast, fmtDate, agentById, agentName, statusChip } from './dom.js';
+import { h, $, $$, toast, fmtDate, agentById, agentName, statusChip, PRIORITIES, todayISO, norm } from './dom.js';
+import { session } from './session.js';
+import { users, fillUserSelect } from './users.js';
+import { projects } from './projects.js';
 import { scene } from './scene-bridge.js';
 import { docs } from './docs.js';
 import { toAttachments, fmtSize, MAX_FILES } from './attachments.js';
@@ -14,8 +17,8 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignora 
 
 const agentFloor = (id) => agentById[id]?.floor ?? -1;
 
-/** @param {{ openDoc:(id)=>void }} o */
-export function mountSidebar({ openDoc }) {
+/** @param {{ openDoc:(id)=>void, onSent?:()=>void }} o */
+export function mountSidebar({ openDoc, onSent }) {
   // ------------------------------------------------------------ andares
   const floorBtns = new Map();
   const floorNav = h('nav.floors', { 'aria-label': 'Andares do prédio' },
@@ -106,8 +109,66 @@ export function mountSidebar({ openDoc }) {
     fileLabel.classList.toggle('disabled', files.length >= MAX_FILES);
   }
   const formErr = h('p.form-err', { role: 'alert', id: 'reqErr' });
+  const SEND_LABEL = () => (isMany() ? 'Enviar para os especialistas' : 'Enviar para a equipe');
   const sendBtn = h('button.btn.block', { type: 'submit', id: 'reqSend' }, 'Enviar para a equipe');
   const agentInfo = h('p.hint', { id: 'reqAgentInfo' });
+
+  // --- tarefa: prazo, prioridade, responsável (§12.1)
+  const dueIn = h('input', { type: 'date', id: 'reqDue', name: 'dueDate', min: todayISO() });
+  const prioSel = h('select', { id: 'reqPrio', name: 'priority' }, ...PRIORITIES.slice().reverse().map((p) => h('option', { value: p.id, selected: p.id === 'media' }, p.name)));
+  const assSel = h('select', { id: 'reqAssignee', name: 'assignee' });
+  const fillAssignees = () => fillUserSelect(assSel, { value: assSel.value || session.email });
+  fillAssignees();
+  unsubs.push(users.onLoad(fillAssignees));
+
+  // --- modelo vindo da Biblioteca (§12.4)
+  let template = null;     // { id, title }
+  const tplBox = h('div.tpl', { id: 'reqTemplate', hidden: true });
+  function renderTemplate() {
+    tplBox.hidden = !template;
+    if (!template) { tplBox.replaceChildren(); return; }
+    tplBox.replaceChildren(
+      h('span.tpl-ic', { 'aria-hidden': 'true' }, '❐'),
+      h('span.tpl-txt', {}, h('small', {}, 'Modelo'), h('b', { id: 'reqTemplateTitle' }, template.title || '(sem título)')),
+      h('button.icon-btn.small', { type: 'button', id: 'reqTemplateClear', 'aria-label': 'Remover modelo', title: 'Remover modelo',
+        onclick: () => { template = null; renderTemplate(); desc.focus(); } }, '✕'));
+  }
+
+  // --- um / vários especialistas (§12.3)
+  const modeOne = h('input', { type: 'radio', name: 'reqMode', value: 'one', id: 'modeOne', checked: true });
+  const modeMany = h('input', { type: 'radio', name: 'reqMode', value: 'many', id: 'modeMany' });
+  const isMany = () => modeMany.checked;
+  const MANY_MIN = 2, MANY_MAX = 5;
+  const manyChecks = [];
+  let order = [];          // ordem em que a pessoa marcou (o 1º define o setor da reunião)
+  const manyCount = h('p.hint.many-count', { id: 'manyCount', 'aria-live': 'polite' });
+  const manyBox = h('fieldset.field.many', { id: 'reqMany', hidden: true },
+    h('legend', {}, `Especialistas (${MANY_MIN} a ${MANY_MAX})`),
+    ...FLOORS.flatMap((f) => SECTORS.filter((s) => s.floor === f.id).map((s) => {
+      const list = AGENTS.filter((a) => a.sector === s.id && a.id !== 'diretor');
+      if (!list.length) return null;
+      return h('div.many-group', { style: `--c:${s.color}` }, h('span.many-sec', {}, s.name),
+        h('div.many-opts', {}, ...list.map((a) => {
+          const cb = h('input', { type: 'checkbox', id: 'ms-' + a.id, value: a.id });
+          cb.addEventListener('change', () => { order = order.filter((x) => x !== a.id); if (cb.checked) order.push(a.id); renderMany(); });
+          manyChecks.push(cb);
+          return h('label.many-opt', { for: 'ms-' + a.id }, cb, h('span', {}, a.short || a.name));
+        })));
+    })),
+    manyCount);
+  const projTitle = h('input', { type: 'text', id: 'reqTitle', maxlength: 120, placeholder: 'Ex.: Contratação do transporte de bobinas 2027', autocomplete: 'off' });
+  const titleField = h('div.field', { hidden: true, id: 'reqTitleField' }, h('label', { for: 'reqTitle' }, 'Título do projeto'), projTitle,
+    h('p.hint', {}, 'Cada especialista contribui com a visão do seu papel; ao final, um documento único é consolidado.'));
+  function picked() {
+    const on = manyChecks.filter((c) => c.checked).map((c) => c.value);
+    return [...order.filter((x) => on.includes(x)), ...on.filter((x) => !order.includes(x))];
+  }
+  function renderMany() {
+    const n = picked().length;
+    manyChecks.forEach((c) => { c.disabled = !c.checked && n >= MANY_MAX; });
+    manyCount.textContent = n >= MANY_MAX ? `${n} selecionados — máximo atingido.` : `${n} selecionado${n === 1 ? '' : 's'} — escolha de ${MANY_MIN} a ${MANY_MAX}.`;
+    manyBox.removeAttribute('aria-invalid');
+  }
 
   agentSel.addEventListener('change', () => {
     const a = agentById[agentSel.value];
@@ -121,44 +182,114 @@ export function mountSidebar({ openDoc }) {
   });
 
   const field = (label, id, control, extra) => h('div.field', {}, h('label', { for: id }, label), control, extra);
+  const agentField = field('Especialista', 'reqAgent', agentSel, agentInfo);
+  const kindField = h('fieldset.field.kind', {}, h('legend', {}, 'Tipo de trabalho'),
+    h('div.segs.radio-segs', {},
+      h('label.seg', { for: 'kindDoc' }, kindDoc, h('span', {}, 'Documento')),
+      h('label.seg', { for: 'kindWeb' }, kindWeb, h('span', {}, 'Pesquisa na web'))));
+  function renderMode() {
+    const many = isMany();
+    agentField.hidden = many;
+    manyBox.hidden = !many;
+    titleField.hidden = !many;
+    kindField.hidden = many;
+    sendBtn.textContent = SEND_LABEL();
+    formErr.textContent = '';
+    renderMany();
+  }
+  modeOne.addEventListener('change', renderMode);
+  modeMany.addEventListener('change', renderMode);
+
   const form = h('form.req', { id: 'reqForm', novalidate: true },
-    field('Especialista', 'reqAgent', agentSel, agentInfo),
-    field('Tipo de documento', 'reqDoc', docSel),
-    h('fieldset.field.kind', {}, h('legend', {}, 'Tipo de trabalho'),
+    h('fieldset.field.kind.mode', {}, h('legend.sr-only', {}, 'Quem vai trabalhar'),
       h('div.segs.radio-segs', {},
-        h('label.seg', { for: 'kindDoc' }, kindDoc, h('span', {}, 'Documento')),
-        h('label.seg', { for: 'kindWeb' }, kindWeb, h('span', {}, 'Pesquisa na web')))),
+        h('label.seg', { for: 'modeOne' }, modeOne, h('span', {}, 'Um especialista')),
+        h('label.seg', { for: 'modeMany' }, modeMany, h('span', {}, 'Vários especialistas')))),
+    tplBox,
+    agentField, manyBox, titleField,
+    field('Tipo de documento', 'reqDoc', docSel),
+    kindField,
     field('Formato de saída', 'reqOut', outSel),
     field('Descrição', 'reqDesc', desc, descCount),
+    h('div.field-row', {},
+      field('Prazo', 'reqDue', dueIn),
+      field('Prioridade', 'reqPrio', prioSel)),
+    field('Responsável', 'reqAssignee', assSel),
     h('div.field', {}, h('span.flabel', {}, 'Anexos'), h('div.file-row', {}, fileInput, fileLabel, h('small.hint', {}, `Até ${MAX_FILES} · PDF, TXT, CSV, MD ou XLSX · 4 MB cada`)), fileList),
     formErr, sendBtn);
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     formErr.textContent = '';
+    const many = isMany();
     const a = agentById[agentSel.value];
-    if (!a) { formErr.textContent = 'Escolha o especialista.'; agentSel.setAttribute('aria-invalid', 'true'); agentSel.focus(); return; }
+    const agents = picked();
+    if (many && (agents.length < MANY_MIN || agents.length > MANY_MAX)) {
+      formErr.textContent = `Escolha de ${MANY_MIN} a ${MANY_MAX} especialistas.`;
+      manyBox.setAttribute('aria-invalid', 'true');
+      (manyChecks.find((c) => !c.disabled) || manyChecks[0]).focus();
+      return;
+    }
+    if (!many && !a) { formErr.textContent = 'Escolha o especialista.'; agentSel.setAttribute('aria-invalid', 'true'); agentSel.focus(); return; }
     if (!desc.value.trim()) { formErr.textContent = 'Descreva a solicitação.'; desc.setAttribute('aria-invalid', 'true'); desc.focus(); return; }
     sendBtn.disabled = true; sendBtn.textContent = 'Enviando…';
     try {
       let attachments;
       if (files.length) attachments = await toAttachments(files);
-      const body = { agent: a.id, docType: docSel.value, kind: kindWeb.checked ? 'pesquisa' : 'documento', output: outSel.value, desc: desc.value.trim() };
+      const task = { priority: prioSel.value, dueDate: dueIn.value || null, assignee: assSel.value || null };
+      if (template) task.templateId = template.id;
+      if (many) {
+        const text = desc.value.trim();
+        const body = { title: projTitle.value.trim() || text.split('\n')[0].slice(0, 80), desc: text, agents, docType: docSel.value, output: outSel.value, ...task };
+        if (attachments?.length) body.attachments = attachments;
+        await projects.create(body);
+        toast(`Projeto enviado — ${agents.length} especialistas reunidos. O documento consolidado sai quando todas as partes ficarem prontas.`, 'ok', 6000);
+        afterSend();
+        return;
+      }
+      const body = { agent: a.id, docType: docSel.value, kind: kindWeb.checked ? 'pesquisa' : 'documento', output: outSel.value, desc: desc.value.trim(), ...task };
       if (attachments?.length) body.attachments = attachments;
       const { doc } = await api.json('POST', '/api/requests', body);
-      docs.put({ output: body.output, ...doc });
+      const { templateId, ...shown } = task;
+      docs.put({ output: body.output, ...shown, ...doc });
       startRun(doc.id);
-      desc.value = ''; descCount.textContent = '0/4000'; files = []; renderFiles();
       toast(`Pedido enviado — ${a.name} está trabalhando nele.`, 'ok');
-      selectTab('pedidos');
+      afterSend();
     } catch (err) {
       formErr.textContent = err.code === 'search_off'
         ? (err.message || 'A pesquisa na web não está ativada no servidor.')
         : 'Não foi possível enviar: ' + err.message;
     } finally {
-      sendBtn.disabled = false; sendBtn.textContent = 'Enviar para a equipe';
+      sendBtn.disabled = false; sendBtn.textContent = SEND_LABEL();
     }
   });
+  function afterSend() {
+    desc.value = ''; descCount.textContent = '0/4000'; files = []; renderFiles();
+    projTitle.value = ''; dueIn.value = ''; prioSel.value = 'media';
+    manyChecks.forEach((c) => { c.checked = false; }); order = []; renderMany();
+    template = null; renderTemplate();
+    selectTab('pedidos');
+    onSent?.();
+  }
+
+  /** Abre Solicitar com um documento aprovado como modelo (Biblioteca). */
+  function useTemplate(t) {
+    template = { id: t.id, title: t.title };
+    renderTemplate();
+    if (t.docType && DOCTYPES.some((d) => d.id === t.docType)) docSel.value = t.docType;
+    if (!isMany() && !agentSel.value && t.agent && agentById[t.agent] && t.agent !== 'diretor') {
+      agentSel.value = t.agent; agentSel.dispatchEvent(new Event('change'));
+    }
+    selectTab('solicitar');
+    setOpen(true);
+    requestAnimationFrame(() => (agentSel.value || isMany() ? desc : agentSel).focus());
+  }
+  /** "+ Nova tarefa" do quadro. */
+  function newTask() {
+    selectTab('solicitar');
+    setOpen(true);
+    requestAnimationFrame(() => (isMany() ? desc : agentSel).focus());
+  }
 
   panels.solicitar = h('section.panel', { role: 'tabpanel', id: 'panel-solicitar', 'aria-labelledby': 'tab-solicitar' }, form);
 
@@ -170,7 +301,6 @@ export function mountSidebar({ openDoc }) {
   const searchList = h('ul.doc-list', { id: 'searchList' });
   q.addEventListener('input', renderSearch);
   stSel.addEventListener('change', renderSearch);
-  const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   function renderSearch() {
     const terms = norm(q.value).split(/\s+/).filter(Boolean);
     const st = stSel.value;
@@ -344,7 +474,7 @@ export function mountSidebar({ openDoc }) {
   }
 
   return {
-    selectTab, setOpen, retry,
+    selectTab, setOpen, retry, useTemplate, newTask,
     get isMobile() { return mobileMQ.matches; },
     destroy() { unsubs.forEach((u) => u()); aside.remove(); openBtn.remove(); document.body.classList.remove('guide-collapsed'); },
     els: { aside, openBtn },

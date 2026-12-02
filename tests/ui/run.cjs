@@ -519,6 +519,344 @@ test('sem 3D: interface funciona com vista 2D e prévia SVG do avatar', async (b
   return s;
 });
 
+// ============================================================================ v3 (§12): quadro, projetos, conversa, biblioteca
+const colOf = (page, id) => page.evaluate((id) => document.querySelector(`#boardCols .bcard[data-id="${id}"]`)?.closest('.b-col')?.dataset.col || null, id);
+async function gotoBoard(page) {
+  await page.click('#navQuadro');
+  await page.waitForSelector('#boardCols .bcard');
+  await page.waitForLoadState('networkidle').catch(() => {});   // o quadro busca os pedidos em aberto de todas as páginas
+  await page.waitForTimeout(200);
+}
+async function dragTo(page, cardSel, colId) {
+  await page.locator(cardSel).scrollIntoViewIfNeeded();
+  const a = await page.locator(cardSel).boundingBox();
+  const c = await page.locator(`.b-col[data-col="${colId}"] .b-col-head`).boundingBox();
+  await page.mouse.move(a.x + a.width / 2, a.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(a.x + a.width / 2 + 10, a.y + 30, { steps: 3 });
+  await page.mouse.move(c.x + c.width / 2, c.y + c.height + 60, { steps: 12 });
+  await page.mouse.up();
+}
+
+test('quadro: navegação, colunas, filtros, arrastar válido/inválido e Mover para…', async (b) => {
+  const s = await setup(b);
+  const { page, mock } = s;
+  await enterAsBruno(page);
+  await page.click('#skipEntrance');
+  await gotoBoard(page);
+  assert(await page.evaluate(() => location.hash) === '#quadro', 'rota #quadro');
+  assert(await page.getAttribute('#navQuadro', 'aria-current') === 'page', 'aba Quadro marcada');
+  assert(await page.evaluate(() => getComputedStyle(document.querySelector('#scene')).visibility) === 'hidden', 'cena oculta no quadro');
+  const heads = await page.locator('.b-col-head h3').allTextContents();
+  assert(heads.join('|') === 'Gerando|Jurídico|Diretor|Aprovado|Devolvido / Erro', 'colunas: ' + heads);
+  const nDir = mock.docs.filter((d) => d.status === 'pendente_diretor' && !d.part).length;
+  assert(await page.locator('.b-col[data-col="diretor"] .bcard').count() === nDir, 'coluna Diretor com os pendentes');
+  assert(await page.locator('#boardCols .bcard.late').count() > 0, 'cartões vencidos destacados');
+  assert(await page.locator('#boardCols .bcard canvas.bc-face').count() > 0, 'retrato pixel do especialista');
+  await shot(page, '40-quadro');
+  // filtros
+  await page.selectOption('#bfPrio', 'urgente');
+  const pr = await page.locator('#boardCols .bcard .pr-urgente').count();
+  assert(pr > 0 && pr === await page.locator('#boardCols .bcard').count(), 'filtro de prioridade');
+  await page.selectOption('#bfPrio', '');
+  await page.check('#bfLate');
+  const nl = await page.locator('#boardCols .bcard').count();
+  assert(nl > 0 && nl === await page.locator('#boardCols .bcard.late').count(), 'só vencidas');
+  await page.uncheck('#bfLate');
+  await page.check('#bfMine');
+  const mineTxt = await page.locator('#boardCols .bcard .bc-who small').allTextContents();
+  assert(mineTxt.length > 0 && mineTxt.every((t) => t.includes('Bruno Lima')), 'só minhas');
+  await page.uncheck('#bfMine');
+  await page.selectOption('#bfSector', 'juridico');
+  const ids = await page.locator('#boardCols .bcard').evaluateAll((els) => els.map((e) => e.dataset.id));
+  assert(ids.length > 0 && ids.every((id) => /^adv_|coord_/.test(mock.docs.find((d) => d.id === id).agent)), 'filtro de setor');
+  await page.click('#bfClear');
+  await page.selectOption('#bfAssignee', 'carla@equipe.com');
+  const as = await page.locator('#boardCols .bcard .bc-who small').allTextContents();
+  assert(as.length > 0 && as.every((t) => t.includes('Carla')), 'filtro de responsável');
+  await page.click('#bfClear');
+  // arrastar inválido: aprovado → Jurídico
+  const before = mock.log.length;
+  await dragTo(page, '#boardCols .bcard[data-id="seed-058"]', 'juridico');
+  await page.waitForSelector('.toast.t-warn >> text=Não é possível mover um documento aprovado');
+  assert(!mock.log.slice(before).some((l) => l.method === 'POST'), 'movimento inválido não chama a API');
+  assert(await colOf(page, 'seed-058') === 'aprovado', 'cartão continua em Aprovado');
+  // arrastar válido: Jurídico → Diretor (validar), com confirmação inline
+  await dragTo(page, '#boardCols .bcard[data-id="seed-049"]', 'diretor');
+  await page.waitForSelector('.bcard[data-id="seed-049"] .bc-confirm');
+  assert(!mock.log.some((l) => l.path.endsWith('seed-049/validate')), 'só envia depois de confirmar');
+  await shot(page, '41-quadro-confirmar');
+  await page.click('#bcYes');
+  await page.waitForFunction(() => document.querySelector('.b-col[data-col="diretor"] .bcard[data-id="seed-049"]'));
+  assert(mock.log.some((l) => l.path === '/api/docs/seed-049/validate'), 'POST validate');
+  assert((await calls(page, 'bubble')).some((c) => c.args[0] === 'coord_juridico'), 'efeito na cena');
+  // Mover para… com autoaprovação (seed-000 é do Bruno)
+  await page.click('.bcard[data-id="seed-000"] .bc-move');
+  await page.waitForSelector('.bcard[data-id="seed-000"] .bc-menu');
+  assert(await page.locator('.bcard[data-id="seed-000"] .bc-menu [data-to="juridico"]').isDisabled(), 'destino inválido desativado no menu');
+  await shot(page, '42-quadro-mover-para');
+  await page.click('.bcard[data-id="seed-000"] .bc-menu [data-to="aprovado"]');
+  await page.click('#bcYes');
+  await page.waitForSelector('#bcSelfYes');
+  assert((await page.textContent('.bcard[data-id="seed-000"] .bc-confirm')).includes('Você gerou este documento'), 'confirmação de autoaprovação');
+  await page.click('#bcSelfYes');
+  await page.waitForFunction(() => document.querySelector('.b-col[data-col="aprovado"] .bcard[data-id="seed-000"]'));
+  const ap = mock.log.filter((l) => l.path === '/api/docs/seed-000/approve');
+  assert(ap.length === 2 && ap[1].body.confirmSelf === true, 'aval com confirmSelf');
+  // Devolver pelo menu exige observação
+  await page.click('.bcard[data-id="seed-061"] .bc-move');
+  await page.click('.bcard[data-id="seed-061"] .bc-menu [data-to="devolvido"]');
+  await page.click('#bcYes');
+  await page.waitForSelector('.bcard[data-id="seed-061"] .bc-confirm .form-err');
+  assert(!mock.log.some((l) => l.path === '/api/docs/seed-061/return'), 'não devolve sem observação');
+  await page.fill('#bcNote', 'Faltou o cronograma.');
+  await page.click('#bcYes');
+  await page.waitForFunction(() => document.querySelector('.b-col[data-col="devolvido"] .bcard[data-id="seed-061"]'));
+  assert(mock.log.find((l) => l.path === '/api/docs/seed-061/return').body.note === 'Faltou o cronograma.', 'nota enviada');
+  // abrir pelo cartão e voltar ao prédio sem recriar a cena
+  await page.click('.bcard[data-id="seed-061"] .bc-open');
+  await page.waitForSelector('.viewer-dlg');
+  await page.keyboard.press('Escape');
+  await page.click('#navPredio');
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#scene')).visibility === 'visible');
+  assert((await calls(page, 'dispose')).length === 0 && (await calls(page, 'createScene')).length === 1, 'cena preservada');
+  return s;
+});
+
+test('nova tarefa pelo quadro com prazo, prioridade e responsável', async (b) => {
+  const s = await setup(b, { mock: new MockBackend({ genMs: 1500 }) });
+  const { page, mock } = s;
+  await enterAsBruno(page);
+  await page.click('#skipEntrance');
+  await gotoBoard(page);
+  await page.click('#boardNew');
+  await page.waitForSelector('#panel-solicitar:not([hidden])');
+  await page.waitForSelector('#reqAssignee option[value="carla@equipe.com"]', { state: 'attached' });
+  assert(await page.inputValue('#reqAssignee') === 'bruno@equipe.com', 'responsável padrão = quem pede');
+  await page.selectOption('#reqAgent', 'custos');
+  const due = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10);
+  await page.fill('#reqDue', due);
+  await page.selectOption('#reqPrio', 'alta');
+  await page.selectOption('#reqAssignee', 'carla@equipe.com');
+  await page.fill('#reqDesc', 'Levantar custos de frete do trimestre');
+  await shot(page, '43-nova-tarefa');
+  await page.click('#reqSend');
+  await page.waitForSelector('#panel-pedidos:not([hidden])');
+  const post = mock.log.find((l) => l.method === 'POST' && l.path === '/api/requests');
+  assert(post.body.dueDate === due && post.body.priority === 'alta' && post.body.assignee === 'carla@equipe.com' && !('templateId' in post.body), 'POST com prazo, prioridade e responsável');
+  const id = mock.docs[mock.docs.length - 1].id;
+  await page.waitForSelector(`.b-col[data-col="gerando"] .bcard[data-id="${id}"]`);
+  const txt = await page.textContent(`.bcard[data-id="${id}"]`);
+  assert(txt.includes('Alta') && txt.includes('Carla Dias') && txt.includes('Prazo'), 'cartão com prioridade, prazo e responsável: ' + txt);
+  await page.waitForSelector(`.b-col[data-col="diretor"] .bcard[data-id="${id}"]`, { timeout: 15000 });
+  return s;
+});
+
+test('projeto com 3 especialistas: partes, barra de progresso e consolidado', async (b) => {
+  const s = await setup(b, { mock: new MockBackend({ genMs: 1500 }) });
+  const { page, mock } = s;
+  await enterAsBruno(page);
+  await page.click('#skipEntrance');
+  await openTab(page, 'solicitar');
+  await page.click('label[for=modeMany]');
+  await page.waitForSelector('#reqMany:not([hidden])');
+  assert(await page.locator('#reqAgent').isHidden(), 'seleção única some no modo vários');
+  assert(await page.locator('#ms-diretor').count() === 0, 'Diretor fora da seleção');
+  for (const a of ['adv_contratual', 'custos', 'logistica', 'dados', 'qualidade']) await page.check('#ms-' + a);
+  assert(await page.locator('#ms-solda').isDisabled(), 'máximo de 5');
+  for (const a of ['dados', 'qualidade', 'custos', 'logistica']) await page.uncheck('#ms-' + a);
+  await page.fill('#reqDesc', 'Contratação do transporte de bobinas 2027');
+  await page.click('#reqSend');
+  assert((await page.textContent('#reqErr')).includes('de 2 a 5'), 'mínimo de 2');
+  await page.check('#ms-custos'); await page.check('#ms-logistica');
+  await page.fill('#reqTitle', 'Transporte de bobinas 2027');
+  await page.selectOption('#reqPrio', 'urgente');
+  await shot(page, '44-projeto-solicitar');
+  await page.click('#reqSend');
+  await page.waitForSelector('#panel-pedidos:not([hidden])');
+  const post = mock.log.find((l) => l.path === '/api/projects' && l.method === 'POST');
+  assert(post.body.agents.join(',') === 'adv_contratual,custos,logistica' && post.body.title === 'Transporte de bobinas 2027' && post.body.priority === 'urgente', 'POST /api/projects');
+  const pid = mock.projects[0].id;
+  await sleep(300);
+  const runs = mock.log.filter((l) => /\/run$/.test(l.path)).map((l) => l.path);
+  assert([1, 2, 3].every((i) => runs.includes(`/api/docs/${pid}-p${i}/run`)), 'startRun de cada parte: ' + runs);
+  assert((await calls(page, 'meeting')).some((c) => c.args[0] === 'juridico'), 'reunião no setor do primeiro especialista');
+  await gotoBoard(page);
+  await page.waitForSelector(`.bcard.project[data-project="${pid}"]`);
+  assert((await page.textContent(`.bcard.project[data-project="${pid}"]`)).includes('/3 partes'), 'barra de partes');
+  assert(await page.locator('#boardCols .bcard[data-id^="' + pid + '-p"]').count() === 0, 'partes não viram cartões soltos');
+  await page.click(`.bcard.project[data-project="${pid}"] .bc-open`);
+  await page.waitForSelector(`.bcard.project[data-project="${pid}"] .bc-part`);
+  assert(await page.locator(`.bcard.project[data-project="${pid}"] .bc-part`).count() === 3, 'partes listadas no cartão');
+  await shot(page, '45-projeto-quadro');
+  await page.waitForFunction((pid) => document.querySelector(`.bcard.project[data-project="${pid}"]`)?.textContent.includes('3/3'), pid, { timeout: 15000 }).catch(() => {});
+  const t0 = Date.now();
+  while (!mock.log.some((l) => l.path === `/api/projects/${pid}/consolidate`) && Date.now() - t0 < 15000) await sleep(200);
+  assert(mock.log.some((l) => l.path === `/api/projects/${pid}/consolidate`), 'consolidate chamado quando todas concluíram');
+  await page.waitForSelector(`.b-col[data-col="gerando"] .bcard[data-id="${pid}-final"]`, { timeout: 5000 });
+  assert(mock.log.some((l) => l.path === `/api/docs/${pid}-final/run`), 'startRun do consolidado');
+  assert(await page.locator(`.bcard.project[data-project="${pid}"]`).count() === 0, 'cartão do projeto dá lugar ao consolidado');
+  await page.waitForSelector(`.b-col[data-col="juridico"] .bcard[data-id="${pid}-final"]`, { timeout: 15000 });
+  await page.waitForSelector('.toast >> text=Projeto consolidado');
+  assert(mock.log.filter((l) => l.path === `/api/projects/${pid}/consolidate`).length === 1, 'consolida uma vez só');
+  await shot(page, '46-projeto-consolidado');
+  return s;
+});
+
+test('conversa no visualizador: ajuste, revisão, versões, comparar e campos da tarefa', async (b) => {
+  const s = await setup(b, { mock: new MockBackend({ revMs: 2500 }) });
+  const { page, mock } = s;
+  await enterAsBruno(page);
+  await page.click('#skipEntrance');
+  await openTab(page, 'pedidos');
+  await page.click('#reqList li[data-id="seed-061"] .doc-open');
+  await page.waitForSelector('.v-chat .thread-empty');
+  assert((await page.getAttribute('#vMsg', 'placeholder')).startsWith('Pedir ajuste ao '), 'placeholder do campo');
+  await page.click('#vMsg');
+  await page.keyboard.type('Inclua o prazo');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('de entrega.');
+  assert((await page.inputValue('#vMsg')).includes('\n') && !mock.log.some((l) => l.path.endsWith('/messages')), 'Shift+Enter quebra linha sem enviar');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.v-revising');
+  const msg = mock.log.find((l) => l.path === '/api/docs/seed-061/messages');
+  assert(msg && msg.body.text === 'Inclua o prazo\nde entrega.', 'POST messages');
+  assert(mock.log.some((l) => l.path === '/api/docs/seed-061/run'), 'startRun após a mensagem');
+  assert(await page.isDisabled('#vMsg'), 'campo desativado durante a revisão');
+  assert(await page.isVisible('.msg-user') && await page.isVisible('.msg-typing'), 'balão do usuário e "revisando"');
+  await shot(page, '47-conversa-revisando');
+  await page.waitForSelector('#vVersion', { timeout: 15000 });
+  await page.waitForSelector('.msg-agent:not(.msg-typing) >> text=Pronto');
+  assert((await page.textContent('.v-body')).includes('Ajuste solicitado'), 'nova versão exibida');
+  await page.waitForSelector('.toast >> text=versão 2');
+  // versão anterior
+  await page.selectOption('#vVersion', '1');
+  await page.waitForSelector('.v-old');
+  assert((await page.textContent('.v-body')).includes('Documento de teste') && !(await page.textContent('.v-body article')).includes('Ajuste solicitado'), 'versão 1 exibida');
+  assert(mock.log.some((l) => l.path === '/api/docs/seed-061/versions/1'), 'GET versions/1');
+  await page.click('#vBackCur');
+  await page.click('#vCompare');
+  await page.waitForSelector('.md-diff .diff-new');
+  const changed = await page.locator('.md-diff .diff-new').allTextContents();
+  assert(changed.some((t) => t.includes('Ajuste solicitado')) && !changed.some((t) => t.includes('Parafuso M12')), 'comparar destaca só o que mudou');
+  await shot(page, '48-conversa-comparar');
+  // campos da tarefa (PATCH)
+  await page.selectOption('#vPrio', 'urgente');
+  await page.waitForSelector('.toast >> text=Prioridade atualizad');
+  let p = mock.log.filter((l) => l.method === 'PATCH');
+  assert(p.length === 1 && p[0].body.priority === 'urgente', 'PATCH prioridade');
+  const due = new Date(Date.now() + 9 * 864e5).toISOString().slice(0, 10);
+  await page.fill('#vDue', due);
+  await page.locator('#vDue').dispatchEvent('change');
+  await page.selectOption('#vAssignee', 'ana@equipe.com');
+  await sleep(400);
+  p = mock.log.filter((l) => l.method === 'PATCH');
+  assert(p.some((l) => l.body.dueDate === due) && p.some((l) => l.body.assignee === 'ana@equipe.com'), 'PATCH prazo e responsável');
+  assert(mock.docs.find((d) => d.id === 'seed-061').assignee === 'ana@equipe.com', 'responsável salvo');
+  return s;
+});
+
+test('biblioteca: busca sem acento, destaque, filtros, paginação e usar como modelo', async (b) => {
+  const s = await setup(b, { mock: new MockBackend({ libPage: 8 }) });
+  const { page, mock } = s;
+  await enterAsBruno(page);
+  await page.click('#skipEntrance');
+  await page.click('#navBiblioteca');
+  await page.waitForSelector('#libList .lib-item');
+  assert(await page.locator('#libList .lib-item').count() === 8, 'primeira página');
+  await page.click('#libMore');
+  await page.waitForFunction(() => document.querySelectorAll('#libList .lib-item').length === 16);
+  assert(mock.log.some((l) => l.path.startsWith('/api/library') && l.path.includes('cursor=8')), 'cursor enviado');
+  await page.fill('#libQ', 'clausula reajuste');
+  await page.waitForFunction(() => document.querySelectorAll('#libList .lib-item').length === 1);
+  const libReqs = mock.log.filter((l) => l.path.startsWith('/api/library?q='));
+  assert(libReqs.length >= 1 && libReqs.length <= 2, 'busca com debounce: ' + libReqs.length);
+  const marks = await page.locator('#libList mark').allTextContents();
+  assert(marks.some((m) => m === 'cláusula') && marks.some((m) => m === 'reajuste'), 'termos destacados (sem acento na busca): ' + marks);
+  assert((await page.textContent('#libList .lib-item')).includes('Contrato de transporte'), 'resultado certo');
+  assert(await page.locator('#libList .sec-chip').count() === 1, 'chip do setor');
+  await shot(page, '49-biblioteca-busca');
+  // texto do servidor nunca vira HTML
+  await page.fill('#libQ', 'parafusos M12');
+  await page.waitForFunction(() => document.querySelector('#libList .lib-title')?.textContent.includes('<b>M12</b>'));
+  assert(await page.locator('#libList .lib-title b, #libList .lib-snip b').count() === 0, 'título/trecho escapados');
+  // filtros
+  await page.fill('#libQ', '');
+  await page.selectOption('#libSector', 'juridico');
+  await page.waitForFunction(() => { const c = [...document.querySelectorAll('#libList .sec-chip')]; return c.length && c.every((x) => x.textContent === 'Jurídico'); });
+  assert(mock.log.some((l) => l.path.includes('sector=juridico')), 'filtro de setor enviado');
+  await page.selectOption('#libSector', '');
+  await page.fill('#libQ', 'zzzinexistente');
+  await page.waitForSelector('.lib-empty');
+  await shot(page, '50-biblioteca-vazia');
+  // usar como modelo
+  await page.fill('#libQ', 'transporte');
+  await page.waitForFunction(() => document.querySelectorAll('#libList .lib-item').length === 1);
+  await page.click('#libList [data-act="template"]');
+  await page.waitForSelector('#reqTemplate:not([hidden])');
+  assert((await page.textContent('#reqTemplateTitle')).includes('Contrato de transporte'), 'modelo visível no Solicitar');
+  assert(await page.inputValue('#reqAgent') === 'estoque', 'especialista do modelo pré-selecionado');
+  await page.click('#reqTemplateClear');
+  assert(await page.locator('#reqTemplate').isHidden(), 'modelo removido');
+  await page.click('#libList [data-act="template"]');
+  await page.waitForSelector('#reqTemplate:not([hidden])');
+  await shot(page, '51-modelo');
+  await page.fill('#reqDesc', 'Novo contrato de transporte de chapas');
+  await page.click('#reqSend');
+  await page.waitForSelector('#panel-pedidos:not([hidden])');
+  const post = mock.log.filter((l) => l.path === '/api/requests').pop();
+  assert(post.body.templateId === 'seed-002', 'templateId enviado');
+  return s;
+});
+
+test('celular 390 px: quadro com colunas em snap, biblioteca e conversa sem rolagem horizontal', async (b) => {
+  const s = await setup(b, { width: 390, height: 844 });
+  const { page } = s;
+  await gotoApp(page);
+  await login(page, 'bruno@equipe.com', 'senha-bruno');
+  await page.waitForSelector('body.in');
+  await page.click('#skipEntrance');
+  await noHScroll(page, 'principal');
+  await shot(page, '52-celular-topo');
+  await gotoBoard(page);
+  await noHScroll(page, 'quadro');
+  const snap = await page.evaluate(() => getComputedStyle(document.querySelector('#boardCols')).scrollSnapType);
+  assert(/x/.test(snap) && /mandatory/.test(snap), 'scroll-snap horizontal: ' + snap);
+  const w = await page.evaluate(() => document.querySelector('.b-col').getBoundingClientRect().width);
+  assert(w > 300 && w < 390, 'coluna ocupa quase a tela: ' + w);
+  await shot(page, '53-celular-quadro');
+  await page.click('.b-dots button[data-col="diretor"]');
+  await page.waitForTimeout(600);
+  const left = await page.evaluate(() => document.querySelector('.b-col[data-col="diretor"]').getBoundingClientRect().left);
+  assert(Math.abs(left - 16) < 4, 'coluna inteira alinhada no snap: ' + left);
+  await page.click('#bfToggle');
+  await noHScroll(page, 'filtros');
+  await shot(page, '54-celular-quadro-filtros');
+  await page.click('#bfToggle');
+  await page.click('.b-col[data-col="diretor"] .bcard .bc-move');
+  await noHScroll(page, 'menu mover');
+  await shot(page, '55-celular-mover');
+  await page.keyboard.press('Escape');
+  await page.click('#navBiblioteca');
+  await page.waitForSelector('#libList .lib-item');
+  await noHScroll(page, 'biblioteca');
+  await shot(page, '56-celular-biblioteca');
+  await page.click('#libList .lib-item [data-act="open"]');
+  await page.waitForSelector('.viewer-dlg .v-chat');
+  await noHScroll(page, 'visualizador com conversa');
+  await shot(page, '57-celular-visualizador');
+  await page.locator('.v-chat').scrollIntoViewIfNeeded();
+  await shot(page, '58-celular-conversa');
+  await page.click('#vClose');
+  await page.click('#navQuadro');
+  await page.click('#boardNew');
+  await page.waitForSelector('#panel-solicitar:not([hidden])');
+  await page.click('label[for=modeMany]');
+  await noHScroll(page, 'solicitar vários');
+  await shot(page, '59-celular-varios');
+  return s;
+});
+
 // ============================================================================ execução
 (async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

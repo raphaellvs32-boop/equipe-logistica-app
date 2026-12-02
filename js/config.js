@@ -88,4 +88,6 @@ export const STATUS = {
   pendente_diretor: 'Aguardando Diretor',
   aprovado: 'Aprovado',
   devolvido: 'Devolvido',
+  revisando: 'Revisando…',
+  concluido: 'Parte concluída',
 };

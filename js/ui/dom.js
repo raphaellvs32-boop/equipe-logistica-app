@@ -36,8 +36,59 @@ export const statusLabel = (s) => STATUS[s] || s || '—';
 
 /** Chip de status: sempre com rótulo (nunca só cor). */
 export function statusChip(status) {
-  return h('span.chip.st-' + (status || 'x'), {}, status === 'gerando' ? h('span.spin', { 'aria-hidden': 'true' }) : null, statusLabel(status));
+  return h('span.chip.st-' + (status || 'x'), {}, (status === 'gerando' || status === 'revisando') ? h('span.spin', { 'aria-hidden': 'true' }) : null, statusLabel(status));
 }
+
+/** Status em que a IA está trabalhando no documento (geração inicial ou revisão). */
+export const WORKING = new Set(['gerando', 'revisando']);
+
+// ---------------------------------------------------------------- tarefas (§12.1)
+export const PRIORITIES = [
+  { id: 'urgente', name: 'Urgente', rank: 0 },
+  { id: 'alta', name: 'Alta', rank: 1 },
+  { id: 'media', name: 'Média', rank: 2 },
+  { id: 'baixa', name: 'Baixa', rank: 3 },
+];
+export const prioById = Object.fromEntries(PRIORITIES.map((p) => [p.id, p]));
+/** Chip de prioridade com rótulo (nunca só cor). */
+export function priorityChip(p) {
+  const x = prioById[p] || prioById.media;
+  return h('span.chip.pr-' + x.id, { title: 'Prioridade ' + x.name.toLowerCase() }, x.name);
+}
+
+/** Data local de hoje como 'AAAA-MM-DD'. */
+export function todayISO(now = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+}
+/** 'AAAA-MM-DD' → 'dd/mm/aaaa' (ou 'dd/mm' com short). */
+export function fmtDay(d, short = false) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || ''));
+  if (!m) return '';
+  return short ? `${m[3]}/${m[2]}` : `${m[3]}/${m[2]}/${m[1]}`;
+}
+const CLOSED = new Set(['aprovado', 'concluido']);
+/** Situação do prazo: { overdue, today, text } ou null sem prazo. Aprovados não vencem. */
+export function dueInfo(d) {
+  if (!d?.dueDate) return null;
+  const t = todayISO();
+  const due = String(d.dueDate).slice(0, 10);
+  const open = !CLOSED.has(d.status);
+  const overdue = open && due < t;
+  const today = open && due === t;
+  return { overdue, today, text: overdue ? `Vencida · ${fmtDay(due, true)}` : today ? 'Vence hoje' : `Prazo ${fmtDay(due, true)}` };
+}
+export function dueChip(d) {
+  const i = dueInfo(d);
+  if (!i) return null;
+  return h('span.chip.due' + (i.overdue ? '.due-late' : i.today ? '.due-today' : ''), { title: 'Prazo: ' + fmtDay(d.dueDate) }, i.text);
+}
+export function initials(name) {
+  const w = String(name || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/).filter(Boolean);
+  return ((w[0]?.[0] || '?') + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase();
+}
+/** Normaliza para busca: sem acentos, minúsculas. */
+export const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 // ---------------------------------------------------------------- avisos
 let toastRoot, alertRoot;
