@@ -24,6 +24,11 @@
       <p>Prédio da equipe</p>
     </div>
   </div>
+  <nav class="worknav" id="worknav" aria-label="Áreas de trabalho">
+    <a class="wn" id="navPredio" href="#predio" data-route="predio"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M3 14V2.5h7V6h3v8H9.5v-2.5h-3V14zm2-9h1.5V3.5H5zm2.5 0H9V3.5H7.5zM5 7.5h1.5V6H5zm2.5 0H9V6H7.5zM5 10h1.5V8.5H5zm2.5 0H9V8.5H7.5zm3 0H12V8.5h-1.5z"/></svg><span>Prédio</span></a>
+    <a class="wn" id="navQuadro" href="#quadro" data-route="quadro"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M2 2.5h3.5v11H2zm4.25 0h3.5v7.5h-3.5zm4.25 0H14v9.5h-3.5z"/></svg><span>Quadro</span><span class="count c-info wn-count" id="navQuadroCount" hidden></span></a>
+    <a class="wn" id="navBiblioteca" href="#biblioteca" data-route="biblioteca"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M2 2.5h2.5v11H2zm3.25 0h2.5v11h-2.5zm3.6.6 2.4-.65 2.85 10.6-2.4.65z"/></svg><span>Biblioteca</span></a>
+  </nav>
   <div class="user">
     <div class="user-txt"><b id="userName">—</b><small id="userMail"></small></div>
     <button type="button" class="icon-btn gear" id="gearBtn" aria-label="Configurações" title="Configurações">
@@ -31,6 +36,11 @@
     </button>
   </div>
 </header>
+
+<main class="work" id="work" hidden>
+  <section class="work-area" id="boardArea" aria-labelledby="boardTitle" hidden></section>
+  <section class="work-area" id="libArea" aria-labelledby="libTitle" hidden></section>
+</main>
 
 <div class="entrance card" id="entrance" hidden>
   <span class="spin" aria-hidden="true"></span>
