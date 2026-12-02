@@ -571,6 +571,468 @@ test("CORS e rota desconhecida", async () => {
   assert.equal((await call(env, "GET", "/api/nada", { token })).status, 404);
 });
 
+// ================================================================== v3 (§12)
+const MD1 = "Status: RASCUNHO — pendente de validação e aval do Diretor\n\n# ETC de válvulas\n\nPrazo [a preencher].\n\n## Avaliação crítica\nok";
+const lastAi = () => calls.filter((x) => x.url.startsWith("https://api.anthropic.com/")).at(-1);
+const aiCount = () => calls.filter((x) => x.url.startsWith("https://api.anthropic.com/")).length;
+async function putDocRaw(env, fields) {
+  const now = new Date().toISOString();
+  const doc = { id: fields.id, title: "Doc", agent: "suprimentos", docType: "rel", kind: "documento", output: "word", desc: "d", md: "x",
+    juridico: false, attachments: [], status: "pendente_diretor", version: 1, versions: [], thread: [],
+    createdBy: "ana@empresa.com.br", createdByName: "Ana", createdAt: now, updatedAt: now, history: [], ...fields };
+  await env.DB.put("doc:" + doc.id, JSON.stringify(doc), { metadata: { id: doc.id, status: doc.status } });
+  return doc;
+}
+
+test("§12.1 campos de tarefa: padrões, validação, Resumo e GET /api/users", async () => {
+  const env = makeEnv();
+  const token = await login(env);
+  const def = await call(env, "POST", "/api/requests", { token, body: { agent: "mrp", desc: "Plano de materiais" } });
+  assert.equal(def.status, 200);
+  assert.equal(def.data.doc.priority, "media");
+  assert.equal(def.data.doc.dueDate, null);
+  assert.equal(def.data.doc.assignee, "ana@empresa.com.br");
+  assert.equal(def.data.doc.assigneeName, "Ana");
+  assert.equal(def.data.doc.version, 1);
+  const r = await call(env, "POST", "/api/requests", { token, body: { agent: "mrp", desc: "x", dueDate: "2026-12-20", priority: "urgente", assignee: "BRUNO@empresa.com.br" } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.doc.assignee, "bruno@empresa.com.br");
+  assert.equal(r.data.doc.assigneeName, "Bruno");
+  for (const bad of [{ dueDate: "2026-02-30" }, { dueDate: "20/12/2026" }, { priority: "maxima" }, { assignee: "ninguem@x.com" }]) {
+    const b = await call(env, "POST", "/api/requests", { token, body: { agent: "mrp", desc: "x", ...bad } });
+    assert.equal(b.status, 400, JSON.stringify(bad));
+  }
+  const list = await call(env, "GET", "/api/docs", { token });
+  const s = list.data.docs.find((d) => d.id === r.data.doc.id);
+  for (const k of ["dueDate", "priority", "assignee", "assigneeName", "version", "projectId", "part"]) assert.ok(k in s, k);
+  assert.equal(s.dueDate, "2026-12-20"); assert.equal(s.priority, "urgente"); assert.equal(s.assigneeName, "Bruno");
+  assert.equal(s.version, 1); assert.equal(s.projectId, null); assert.equal(s.part, false);
+  assert.equal(s.desc, undefined, "Resumo não carrega a descrição");
+
+  const users = await call(env, "GET", "/api/users", { token });
+  assert.deepEqual(users.data.users, [{ email: "ana@empresa.com.br", name: "Ana" }, { email: "bruno@empresa.com.br", name: "Bruno" }]);
+  assert.equal((await call(env, "GET", "/api/users", {})).status, 401);
+});
+
+test("§12.1 PATCH /api/docs/:id: altera campos, histórico 'edit', valida e respeita 1024 bytes", async () => {
+  const env = makeEnv();
+  const token = await login(env);
+  const doc = await generateDoc(env, token, {});
+  const p = await call(env, "PATCH", "/api/docs/" + doc.id, { token, body: { dueDate: "2027-01-15", priority: "alta", assignee: "bruno@empresa.com.br", title: "Válvulas  da\nlinha 2" } });
+  assert.equal(p.status, 200, JSON.stringify(p.data));
+  assert.equal(p.data.doc.dueDate, "2027-01-15");
+  assert.equal(p.data.doc.priority, "alta");
+  assert.equal(p.data.doc.assignee, "bruno@empresa.com.br");
+  assert.equal(p.data.doc.title, "Válvulas da linha 2");
+  const h = p.data.doc.history.at(-1);
+  assert.equal(h.action, "edit"); assert.equal(h.by, "Ana"); assert.match(h.note, /prazo/);
+  assert.equal(p.data.doc.status, "pendente_diretor", "PATCH não mexe no status");
+  const clear = await call(env, "PATCH", "/api/docs/" + doc.id, { token, body: { dueDate: null, assignee: null } });
+  assert.equal(clear.data.doc.dueDate, null);
+  assert.equal(clear.data.doc.assignee, null);
+  assert.equal(clear.data.doc.priority, "alta", "campo não enviado fica como está");
+  for (const bad of [{ priority: null }, { dueDate: "amanhã" }, { assignee: "x@y.z" }, { title: "   " }, {}]) {
+    assert.equal((await call(env, "PATCH", "/api/docs/" + doc.id, { token, body: bad })).status, 400, JSON.stringify(bad));
+  }
+  // título longo com acentos: a metadata do KV continua ≤ 1024 bytes (MockKV verifica) e o Resumo sai cortado
+  const long = await call(env, "PATCH", "/api/docs/" + doc.id, { token, body: { title: "ção".repeat(200) } });
+  assert.equal(long.status, 200);
+  const meta = env.DB.m.get("doc:" + doc.id).metadata;
+  assert.ok(new TextEncoder().encode(JSON.stringify(meta)).length <= 1024);
+  assert.equal((await call(env, "PATCH", "/api/docs/naoexiste123", { token, body: { priority: "baixa" } })).status, 404);
+  const pre = await worker.fetch(new Request("https://worker.test/api/docs/x", { method: "OPTIONS" }), env, makeCtx());
+  assert.match(pre.headers.get("access-control-allow-methods"), /PATCH/);
+});
+
+test("§12.2 revisão completa: thread, resumo separado, versões e volta ao início do fluxo", async () => {
+  const env = makeEnv();
+  const ana = await login(env);
+  const bruno = await login(env, "bruno@empresa.com.br", "senha-do-bruno-123");
+  const doc = await generateDoc(env, ana, { agent: "adv_contratual", docType: "parecer" }, [aiText(MD1)]);
+  assert.equal(doc.status, "pendente_juridico");
+  assert.equal(doc.version, 1);
+  assert.deepEqual(doc.versions.map((v) => v.v), [1]);
+  assert.equal(await env.DB.get("ver:" + doc.id + ":1"), MD1);
+  const firstSystem = lastAi().body.system;
+  // valida no Jurídico; a revisão deve voltar ao início (pendente_juridico)
+  await call(env, "POST", "/api/docs/" + doc.id + "/validate", { token: bruno, body: {} });
+
+  assert.equal((await call(env, "POST", "/api/docs/" + doc.id + "/messages", { token: ana, body: { text: "  " } })).status, 400);
+  assert.equal((await call(env, "POST", "/api/docs/" + doc.id + "/messages", { token: ana, body: { text: "x".repeat(4001) } })).status, 400);
+  const msg = await call(env, "POST", "/api/docs/" + doc.id + "/messages", { token: ana, body: { text: "Inclua a cláusula de multa por atraso." } });
+  assert.equal(msg.status, 200);
+  assert.equal(msg.data.doc.status, "revisando");
+  assert.equal(msg.data.doc.pendingRevision, true);
+  assert.deepEqual(msg.data.doc.thread.map((t) => [t.role, t.by, t.byName]), [["user", "ana@empresa.com.br", "Ana"]]);
+  // não aceita segunda mensagem enquanto revisa
+  assert.equal((await call(env, "POST", "/api/docs/" + doc.id + "/messages", { token: ana, body: { text: "mais" } })).status, 409);
+  const list = await call(env, "GET", "/api/docs?status=revisando", { token: ana });
+  assert.equal(list.data.docs.length, 1);
+
+  const MD2 = "Status: RASCUNHO — pendente de validação e aval do Diretor\n\n# Parecer\n\nCláusula de multa [a preencher].\n\n## Avaliação crítica\nok";
+  anthropicQueue.push(aiText(MD2 + "\n\n===RESUMO===\n- Incluí a cláusula de multa por atraso.\n- Ajustei a conclusão."));
+  const run = await call(env, "POST", "/api/docs/" + doc.id + "/run", { token: ana });
+  assert.equal(run.status, 200);
+  const c = lastAi().body;
+  assert.equal(c.system, firstSystem, "mesmo system do especialista");
+  assert.deepEqual(c.messages.map((m) => m.role), ["user", "assistant", "user"]);
+  assert.match(c.messages[0].content.at(-1).text, /<solicitacao>/);
+  assert.equal(c.messages[1].content, MD1);
+  assert.match(c.messages[2].content, /cláusula de multa por atraso/);
+  assert.match(c.messages[2].content, /===RESUMO===/);
+  assert.match(c.messages[2].content, /COMPLETO/);
+  assert.equal(c.thinking, undefined); assert.equal(c.temperature, undefined);
+
+  const d = run.data.doc;
+  assert.equal(d.status, "pendente_juridico", "volta ao início do fluxo");
+  assert.equal(d.pendingRevision, false);
+  assert.equal(d.md, MD2);
+  assert.doesNotMatch(d.md, /RESUMO/);
+  assert.equal(d.version, 2);
+  assert.deepEqual(d.versions.map((v) => v.v), [1, 2]);
+  assert.equal(d.versions[1].by, "Ana");
+  const agentMsg = d.thread.at(-1);
+  assert.equal(agentMsg.role, "agent"); assert.equal(agentMsg.version, 2);
+  assert.match(agentMsg.text, /Incluí a cláusula/); assert.match(agentMsg.text, /Ajustei a conclusão/);
+  assert.equal(d.history.at(-1).action, "revise");
+
+  const v1 = await call(env, "GET", "/api/docs/" + doc.id + "/versions/1", { token: ana });
+  assert.deepEqual(v1.data, { v: 1, md: MD1 });
+  const v2 = await call(env, "GET", "/api/docs/" + doc.id + "/versions/2", { token: ana });
+  assert.deepEqual(v2.data, { v: 2, md: MD2 });
+  assert.equal((await call(env, "GET", "/api/docs/" + doc.id + "/versions/3", { token: ana })).status, 404);
+  assert.equal((await call(env, "GET", "/api/docs/" + doc.id + "/versions/0", { token: ana })).status, 404);
+  const s = (await call(env, "GET", "/api/docs", { token: ana })).data.docs.find((x) => x.id === doc.id);
+  assert.equal(s.version, 2);
+
+  // resposta sem a linha ===RESUMO===: documento inteiro vira a versão e o resumo é genérico
+  await call(env, "POST", "/api/docs/" + doc.id + "/messages", { token: ana, body: { text: "Encurte." } });
+  anthropicQueue.push(aiText("Status: RASCUNHO\n# Curto"));
+  const r3 = await call(env, "POST", "/api/docs/" + doc.id + "/run", { token: ana });
+  assert.equal(r3.data.doc.version, 3);
+  assert.equal(r3.data.doc.md, "Status: RASCUNHO\n# Curto");
+  assert.ok(r3.data.doc.thread.at(-1).text.length > 0);
+});
+
+test("§12.2 mensagens: status permitidos e documento coordenador volta a pendente_diretor", async () => {
+  const env = makeEnv();
+  const token = await login(env);
+  const r = await call(env, "POST", "/api/requests", { token, body: { agent: "mrp", desc: "x" } });
+  assert.equal((await call(env, "POST", "/api/docs/" + r.data.doc.id + "/messages", { token, body: { text: "oi" } })).data.code, "bad_status");
+  const doc = await generateDoc(env, token, {});
+  await call(env, "POST", "/api/docs/" + doc.id + "/return", { token, body: { note: "Faltou escopo" } });
+  const m = await call(env, "POST", "/api/docs/" + doc.id + "/messages", { token, body: { text: "Inclua o escopo." } });
+  assert.equal(m.status, 200);
+  anthropicQueue.push(aiText("Status: RASCUNHO\n# Com escopo\n===RESUMO===\n- Escopo incluído"));
+  const run = await call(env, "POST", "/api/docs/" + doc.id + "/run", { token });
+  assert.equal(run.data.doc.status, "pendente_diretor", "devolvido revisado volta ao fluxo");
+});
+
+test("§12.2 revisar um aprovado reabre o fluxo, tira da biblioteca e reindexa no novo aval", async () => {
+  const env = makeEnv({ TTS_API_KEY: "k" });
+  const ana = await login(env);
+  const bruno = await login(env, "bruno@empresa.com.br", "senha-do-bruno-123");
+  const doc = await generateDoc(env, ana, {}, [aiText(MD1)]);
+  await call(env, "POST", "/api/docs/" + doc.id + "/approve", { token: bruno, body: {} });
+  assert.ok(await env.DB.get("lib:" + doc.id));
+  await env.DB.put("tts:" + doc.id + ":all", "mp3");
+  const m = await call(env, "POST", "/api/docs/" + doc.id + "/messages", { token: bruno, body: { text: "Troque válvulas por registros." } });
+  assert.equal(m.status, 200);
+  assert.equal(m.data.doc.status, "revisando");
+  assert.equal(m.data.doc.approvedBy, undefined);
+  assert.ok(m.data.doc.history.some((h) => h.action === "reopen"));
+  assert.equal(await env.DB.get("lib:" + doc.id), null);
+  assert.equal((await call(env, "GET", "/api/library", { token: ana })).data.items.length, 0);
+  anthropicQueue.push(aiText("Status: RASCUNHO\n# Registros de gaveta\n===RESUMO===\n- Troquei válvulas por registros."));
+  const run = await call(env, "POST", "/api/docs/" + doc.id + "/run", { token: ana });
+  assert.equal(run.data.doc.status, "pendente_diretor");
+  assert.equal(run.data.doc.versions.at(-1).by, "Bruno");
+  assert.equal(await env.DB.get("tts:" + doc.id + ":all"), null, "cache de voz da versão antiga é descartado");
+  await call(env, "POST", "/api/docs/" + doc.id + "/approve", { token: bruno, body: {} });
+  const lib = await call(env, "GET", "/api/library?q=gaveta", { token: ana });
+  assert.equal(lib.data.items.length, 1);
+  assert.match(lib.data.items[0].snippet, /gaveta/);
+});
+
+test("§12.2 erro na revisão preserva o md, avisa no thread e o retry refaz a revisão", async () => {
+  const env = makeEnv();
+  const token = await login(env);
+  const doc = await generateDoc(env, token, {}, [aiText(MD1)]);
+  await call(env, "POST", "/api/docs/" + doc.id + "/messages", { token, body: { text: "Detalhe o prazo." } });
+  anthropicQueue.push({ status: 529, body: { error: { message: "Overloaded" } } });
+  const run = await call(env, "POST", "/api/docs/" + doc.id + "/run", { token });
+  const d = run.data.doc;
+  assert.equal(d.status, "erro");
+  assert.match(d.error, /Overloaded/);
+  assert.equal(d.md, MD1, "md anterior preservado");
+  assert.equal(d.version, 1);
+  assert.equal(d.thread.at(-1).role, "agent");
+  assert.match(d.thread.at(-1).text, /Overloaded/);
+  const rt = await call(env, "POST", "/api/docs/" + doc.id + "/retry", { token });
+  assert.equal(rt.status, 200);
+  assert.equal(rt.data.doc.status, "revisando");
+  anthropicQueue.push(aiText("Status: RASCUNHO\n# Prazo detalhado\n===RESUMO===\n- Prazo detalhado"));
+  const ok = await call(env, "POST", "/api/docs/" + doc.id + "/run", { token });
+  assert.equal(ok.data.doc.status, "pendente_diretor");
+  assert.equal(ok.data.doc.version, 2);
+  assert.equal(lastAi().body.messages[2].content.includes("Detalhe o prazo."), true);
+  // revisão parada além do limite vira erro sem perder o md
+  await call(env, "POST", "/api/docs/" + doc.id + "/messages", { token, body: { text: "Outra coisa." } });
+  const raw = JSON.parse(await env.DB.get("doc:" + doc.id));
+  raw.updatedAt = new Date(Date.now() - 30 * 60e3).toISOString();
+  await env.DB.put("doc:" + doc.id, JSON.stringify(raw), { metadata: {} });
+  const g = await call(env, "GET", "/api/docs/" + doc.id, { token });
+  assert.equal(g.data.doc.status, "erro");
+  assert.match(g.data.doc.md, /Prazo detalhado/);
+  assert.equal(g.data.doc.pendingRevision, true);
+});
+
+test("§12.2 travas do run: revisão em andamento → 202; run fora de gerando/revisando não chama a IA", async () => {
+  const env = makeEnv();
+  const token = await login(env);
+  const doc = await generateDoc(env, token, {}, [aiText(MD1)]);
+  const n = aiCount();
+  const idle = await call(env, "POST", "/api/docs/" + doc.id + "/run", { token });
+  assert.equal(idle.status, 200);
+  assert.equal(idle.data.doc.status, "pendente_diretor");
+  assert.equal(aiCount(), n, "documento pendente não gera de novo");
+  await call(env, "POST", "/api/docs/" + doc.id + "/messages", { token, body: { text: "Ajuste." } });
+  let open;
+  const gate = new Promise((res) => (open = res));
+  anthropicQueue.push(async () => { await gate; return aiText("Status: RASCUNHO\n# v2\n===RESUMO===\n- ok"); });
+  const running = call(env, "POST", "/api/docs/" + doc.id + "/run", { token });
+  await new Promise((res) => setTimeout(res, 20));
+  const dup = await call(env, "POST", "/api/docs/" + doc.id + "/run", { token });
+  assert.equal(dup.status, 202);
+  assert.equal(dup.data.running, true);
+  open();
+  const done = await running;
+  assert.equal(done.data.doc.version, 2);
+  assert.equal(await env.DB.get("run:" + doc.id), null, "trava liberada");
+  assert.equal(anthropicQueue.length, 0);
+});
+
+test("§12.2 limite de uso: revisões contam junto com as gerações", async () => {
+  const env = makeEnv();
+  const token = await login(env);
+  const doc = await generateDoc(env, token, {});
+  await env.DB.put("rl:gen:ana@empresa.com.br", JSON.stringify({ c: 30, r: Math.floor(Date.now() / 1000) + 3600 }));
+  const m = await call(env, "POST", "/api/docs/" + doc.id + "/messages", { token, body: { text: "Ajuste." } });
+  assert.equal(m.status, 429);
+  assert.equal(m.data.code, "rate_limited");
+  const g = await call(env, "GET", "/api/docs/" + doc.id, { token });
+  assert.equal(g.data.doc.status, "pendente_diretor");
+});
+
+test("§12.3 projeto com 3 partes → concluido → consolidate idempotente → consolidado em pendente", async () => {
+  const env = makeEnv();
+  const ana = await login(env);
+  const base = { title: "Fornecimento de válvulas", desc: "Contratar fornecimento de válvulas", docType: "rel", output: "word" };
+  for (const agents of [["suprimentos"], ["suprimentos", "diretor"], ["suprimentos", "suprimentos"], ["mrp", "dados", "custos", "solda", "editor", "estoque"], ["suprimentos", "xyz"]]) {
+    const b = await call(env, "POST", "/api/projects", { token: ana, body: { ...base, agents } });
+    assert.equal(b.status, 400, JSON.stringify(agents));
+    assert.equal(b.data.code, "bad_agents");
+  }
+  assert.equal((await call(env, "POST", "/api/projects", { token: ana, body: { ...base, desc: " ", agents: ["mrp", "dados"] } })).status, 400);
+  const csv = Buffer.from("item;qtd\nválvula esfera;12").toString("base64");
+  const r = await call(env, "POST", "/api/projects", { token: ana, body: { ...base, agents: ["suprimentos", "adv_contratual", "custos"], priority: "alta", dueDate: "2027-02-01", assignee: "bruno@empresa.com.br", attachments: [{ name: "lista.csv", mediaType: "text/csv", data: csv }] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const { project, parts } = r.data;
+  assert.equal(project.consolidator, "coord_juridico", "há advogado → Coordenador Jurídico consolida");
+  assert.equal(project.consolidatedId, null);
+  assert.equal(parts.length, 3);
+  assert.deepEqual(parts.map((p) => p.agent), ["suprimentos", "adv_contratual", "custos"]);
+  for (const p of parts) {
+    assert.equal(p.part, true); assert.equal(p.projectId, project.id); assert.equal(p.status, "gerando");
+    assert.equal(p.priority, "alta"); assert.equal(p.assignee, "bruno@empresa.com.br");
+  }
+  assert.deepEqual(project.partIds, parts.map((p) => p.id));
+  const notYet = await call(env, "POST", "/api/projects/" + project.id + "/consolidate", { token: ana });
+  assert.equal(notYet.status, 409);
+  assert.equal(notYet.data.code, "parts_pending");
+
+  const partMd = { suprimentos: "Status: RASCUNHO\n# Parte Suprimentos\nLead time [a preencher].", adv_contratual: "Status: RASCUNHO\n# Parte Jurídica\nMulta contratual.", custos: "Status: RASCUNHO\n# Parte Custos\nBDI [a preencher]." };
+  for (const p of parts) {
+    anthropicQueue.push(aiText(partMd[p.agent]));
+    const run = await call(env, "POST", "/api/docs/" + p.id + "/run", { token: ana });
+    assert.equal(run.data.doc.status, "concluido", "parte não passa por aval");
+    const c = lastAi().body;
+    const last = c.messages[0].content.at(-1).text;
+    assert.match(last, /outra etapa vai consolidar/);
+    assert.ok(c.messages[0].content.some((b) => b.type === "text" && /válvula esfera;12/.test(b.text)), "anexo do projeto repassado à parte");
+  }
+  // parte não entra no fluxo de aval nem recebe ajustes
+  assert.equal((await call(env, "POST", "/api/docs/" + parts[0].id + "/approve", { token: ana, body: { confirmSelf: true } })).status, 409);
+  assert.equal((await call(env, "POST", "/api/docs/" + parts[0].id + "/messages", { token: ana, body: { text: "x" } })).status, 409);
+
+  const view = await call(env, "GET", "/api/projects/" + project.id, { token: ana });
+  assert.equal(view.status, 200);
+  assert.deepEqual(view.data.parts.map((p) => p.status), ["concluido", "concluido", "concluido"]);
+  assert.equal(view.data.parts[0].part, true);
+  assert.equal(view.data.consolidated, null);
+
+  const c1 = await call(env, "POST", "/api/projects/" + project.id + "/consolidate", { token: ana });
+  assert.equal(c1.status, 200);
+  const cons = c1.data.doc;
+  assert.equal(cons.agent, "coord_juridico");
+  assert.equal(cons.status, "gerando");
+  assert.equal(cons.projectId, project.id);
+  assert.equal(cons.part, undefined);
+  assert.equal(c1.data.project.consolidatedId, cons.id);
+  const c2 = await call(env, "POST", "/api/projects/" + project.id + "/consolidate", { token: ana });
+  assert.equal(c2.status, 200);
+  assert.equal(c2.data.doc.id, cons.id, "idempotente");
+
+  anthropicQueue.push(aiText("Status: RASCUNHO — pendente de validação e aval do Diretor\n# Consolidado\nContribuição: Suprimentos"));
+  const run = await call(env, "POST", "/api/docs/" + cons.id + "/run", { token: ana });
+  assert.equal(run.data.doc.status, "pendente_diretor", "consolidado do Coordenador vai ao Diretor");
+  const content = lastAi().body.messages[0].content;
+  const all = content.map((b) => b.text || "").join("\n");
+  for (const md of Object.values(partMd)) assert.ok(all.includes(md), "todas as partes no prompt");
+  for (const name of ["Suprimentos", "Adv. Contratual", "Custos"]) assert.ok(all.includes('especialista="' + name + '"'), name);
+  assert.match(all, /CONSOLIDAÇÃO/);
+  assert.match(all, /sem contradições/);
+  assert.match(lastAi().body.system, /Coordenador Jurídico/);
+
+  const view2 = await call(env, "GET", "/api/projects/" + project.id, { token: ana });
+  assert.equal(view2.data.consolidated.id, cons.id);
+  assert.equal(view2.data.consolidated.status, "pendente_diretor");
+  const plist = await call(env, "GET", "/api/projects", { token: ana });
+  assert.equal(plist.data.projects.length, 1);
+  assert.equal(plist.data.projects[0].id, project.id);
+  assert.equal(plist.data.cursor, null);
+  // consolidado segue o fluxo normal
+  const bruno = await login(env, "bruno@empresa.com.br", "senha-do-bruno-123");
+  assert.equal((await call(env, "POST", "/api/docs/" + cons.id + "/approve", { token: bruno, body: {} })).data.doc.status, "aprovado");
+  // partes aprovadas? não: a biblioteca só traz o consolidado
+  const lib = await call(env, "GET", "/api/library", { token: ana });
+  assert.deepEqual(lib.data.items.map((i) => i.id), [cons.id]);
+  assert.equal((await call(env, "GET", "/api/projects/naoexiste123", { token: ana })).status, 404);
+});
+
+test("§12.3 consolidador sem Jurídico = primeiro especialista; limite de uso conta cada parte", async () => {
+  const env = makeEnv();
+  const token = await login(env);
+  const r = await call(env, "POST", "/api/projects", { token, body: { title: "Plano", desc: "Plano de paradas", agents: ["planejamento", "mrp"] } });
+  assert.equal(r.data.project.consolidator, "planejamento");
+  assert.equal(r.data.project.priority, "media");
+  assert.equal(r.data.project.assignee, "ana@empresa.com.br");
+  await env.DB.put("rl:gen:ana@empresa.com.br", JSON.stringify({ c: 27, r: Math.floor(Date.now() / 1000) + 3600 }));
+  const over = await call(env, "POST", "/api/projects", { token, body: { desc: "x", agents: ["planejamento", "mrp", "dados", "custos"] } });
+  assert.equal(over.status, 429);
+  const st = JSON.parse(await env.DB.get("rl:gen:ana@empresa.com.br"));
+  assert.equal(st.c, 27, "tudo ou nada");
+  const fits = await call(env, "POST", "/api/projects", { token, body: { desc: "x", agents: ["planejamento", "mrp", "dados"] } });
+  assert.equal(fits.status, 200);
+});
+
+test("§12.4 biblioteca: busca sem acento/maiúscula, filtros, snippet e só aprovados", async () => {
+  const env = makeEnv();
+  const ana = await login(env);
+  const bruno = await login(env, "bruno@empresa.com.br", "senha-do-bruno-123");
+  const filler = "Texto de contexto sem relação. ".repeat(20);
+  const d1 = await generateDoc(env, ana, { agent: "suprimentos", docType: "etc", desc: "Especificação de VÁLVULAS" }, [aiText("Status: RASCUNHO\n# ETC\n" + filler + "A Manutenção preventiva da válvula gaveta é anual. " + filler)]);
+  const d2 = await generateDoc(env, ana, { agent: "adv_contratual", docType: "parecer", desc: "Parecer sobre multa" }, [aiText("Status: RASCUNHO\n# Parecer\nMulta por atraso na manutenção.")]);
+  const d3 = await generateDoc(env, ana, { agent: "custos", docType: "fin", desc: "Custo de manutenção" }, [aiText("Status: RASCUNHO\n# Custos\nOrçamento.")]);
+  await call(env, "POST", "/api/docs/" + d1.id + "/approve", { token: bruno, body: {} });
+  await call(env, "POST", "/api/docs/" + d2.id + "/validate", { token: bruno, body: {} });
+  await call(env, "POST", "/api/docs/" + d2.id + "/approve", { token: bruno, body: {} });
+  // d3 fica pendente: não aparece
+
+  const all = await call(env, "GET", "/api/library", { token: ana });
+  assert.equal(all.status, 200);
+  assert.deepEqual(all.data.items.map((i) => i.id).sort(), [d1.id, d2.id].sort());
+  const it = all.data.items.find((i) => i.id === d1.id);
+  for (const k of ["id", "title", "agent", "sector", "docType", "approvedAt", "approvedByName", "snippet"]) assert.ok(k in it, k);
+  assert.equal(it.sector, "suprimentos");
+  assert.equal(it.approvedByName, "Bruno");
+
+  const q1 = await call(env, "GET", "/api/library?q=" + encodeURIComponent("MANUTENCAO preventiva"), { token: ana });
+  assert.deepEqual(q1.data.items.map((i) => i.id), [d1.id]);
+  const sn = q1.data.items[0].snippet;
+  assert.match(sn, /Manutenção preventiva/, "trecho com o texto original (acentos)");
+  assert.ok(sn.length <= 202, "snippet ~200 caracteres: " + sn.length);
+  assert.ok(sn.startsWith("…") && sn.endsWith("…"), "trecho do meio do texto");
+
+  const q2 = await call(env, "GET", "/api/library?q=" + encodeURIComponent("manutenção"), { token: ana });
+  assert.deepEqual(q2.data.items.map((i) => i.id).sort(), [d1.id, d2.id].sort());
+  const q3 = await call(env, "GET", "/api/library?q=valvulas", { token: ana }); // título/descrição em maiúsculas com acento
+  assert.deepEqual(q3.data.items.map((i) => i.id), [d1.id]);
+  assert.equal((await call(env, "GET", "/api/library?q=orcamento", { token: ana })).data.items.length, 0, "pendente não entra");
+  assert.equal((await call(env, "GET", "/api/library?q=inexistente", { token: ana })).data.items.length, 0);
+
+  const fs = await call(env, "GET", "/api/library?sector=juridico", { token: ana });
+  assert.deepEqual(fs.data.items.map((i) => i.id), [d2.id]);
+  const ft = await call(env, "GET", "/api/library?docType=etc", { token: ana });
+  assert.deepEqual(ft.data.items.map((i) => i.id), [d1.id]);
+  assert.equal((await call(env, "GET", "/api/library?docType=etc&sector=juridico", { token: ana })).data.items.length, 0);
+  const idx = JSON.parse(await env.DB.get("lib:" + d1.id));
+  assert.equal(idx.n, idx.n.toLowerCase());
+  assert.doesNotMatch(idx.n, /[áéíóúãõç]/, "índice normalizado sem acentos");
+});
+
+test("§12.4 biblioteca: paginação sem repetir nem pular", async () => {
+  const env = makeEnv();
+  const bruno = await login(env, "bruno@empresa.com.br", "senha-do-bruno-123");
+  const base = Date.now();
+  for (let i = 0; i < 45; i++) {
+    const id = (9999999999999 - (base + i * 1000)).toString(36).padStart(9, "0") + String(i).padStart(5, "0");
+    await putDocRaw(env, { id, title: "Relatório " + i, desc: i % 2 ? "pedido ímpar" : "pedido par", md: "Conteúdo " + i });
+    const r = await call(env, "POST", "/api/docs/" + id + "/approve", { token: bruno, body: {} });
+    assert.equal(r.status, 200);
+  }
+  const seen = [];
+  let cur = null, pages = 0;
+  do {
+    const p = await call(env, "GET", "/api/library" + (cur ? "?cursor=" + encodeURIComponent(cur) : ""), { token: bruno });
+    assert.ok(p.data.items.length <= 20);
+    seen.push(...p.data.items.map((x) => x.id));
+    cur = p.data.cursor; pages++;
+  } while (cur);
+  assert.equal(pages, 3);
+  assert.equal(seen.length, 45);
+  assert.equal(new Set(seen).size, 45);
+  // com busca: só os ímpares, paginados
+  const odd = [];
+  cur = null;
+  do {
+    const p = await call(env, "GET", "/api/library?q=IMPAR" + (cur ? "&cursor=" + encodeURIComponent(cur) : ""), { token: bruno });
+    odd.push(...p.data.items.map((x) => x.title));
+    cur = p.data.cursor;
+  } while (cur);
+  assert.equal(odd.length, 22);
+  assert.ok(odd.every((t) => Number(t.split(" ")[1]) % 2 === 1));
+  assert.equal(odd[0], "Relatório 43", "mais novo primeiro");
+});
+
+test("§12.4 templateId: modelo aprovado entra no prompt; inexistente ou não aprovado → 400", async () => {
+  const env = makeEnv();
+  const ana = await login(env);
+  const bruno = await login(env, "bruno@empresa.com.br", "senha-do-bruno-123");
+  const TPL = "Status: RASCUNHO\n# ETC modelo\n## 1. Objeto\nBombas centrífugas.";
+  const tpl = await generateDoc(env, ana, {}, [aiText(TPL)]);
+  const pend = await call(env, "POST", "/api/requests", { token: ana, body: { agent: "suprimentos", desc: "x", templateId: tpl.id } });
+  assert.equal(pend.status, 400, "modelo ainda não aprovado");
+  assert.equal(pend.data.code, "bad_template");
+  for (const bad of ["naoexiste123", "../x", 123]) {
+    const r = await call(env, "POST", "/api/requests", { token: ana, body: { agent: "suprimentos", desc: "x", templateId: bad } });
+    assert.equal(r.status, 400, String(bad));
+    assert.equal(r.data.code, "bad_template");
+  }
+  await call(env, "POST", "/api/docs/" + tpl.id + "/approve", { token: bruno, body: {} });
+  const doc = await generateDoc(env, ana, { desc: "ETC de motores", templateId: tpl.id });
+  assert.equal(doc.status, "pendente_diretor");
+  assert.equal(doc.templateId, tpl.id);
+  assert.equal(doc.templateTitle, tpl.title);
+  const all = lastAi().body.messages[0].content.map((b) => b.text || "").join("\n");
+  assert.ok(all.includes("<modelo>\n" + TPL + "\n</modelo>"));
+  assert.match(all, /use a estrutura e o nível de detalhe deste documento aprovado como referência; não copie dados que não se apliquem ao novo pedido/i);
+  assert.match(lastAi().body.messages[0].content.at(-1).text, /ETC de motores/);
+  // sem templateId o prompt não traz modelo
+  await generateDoc(env, ana, { desc: "sem modelo" });
+  assert.ok(!lastAi().body.messages[0].content.some((b) => /<modelo>/.test(b.text || "")));
+});
+
 // ------------------------------------------------------------------ execução
 let pass = 0, fail = 0;
 for (const t of tests) {

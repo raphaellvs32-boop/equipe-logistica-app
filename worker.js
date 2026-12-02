@@ -22,6 +22,26 @@
 //                           user:<email>        { avatar }
 //                           tts:<id>:<part|all> MP3 em cache
 //                           rl:<escopo>:<chave> contadores de limite de uso
+//                           run:<id>            trava da geração/revisão em andamento
+//                           ver:<id>:<v>        markdown de cada versão do documento (§12.2)
+//                           proj:<id>           projeto com várias partes (metadata = resumo do projeto, §12.3)
+//                           att:<projeto>       anexos de um projeto (repassados a todas as partes)
+//                           lib:<id>            índice da biblioteca: texto normalizado (gravado no aval, §12.4)
+//                           cons:<projeto>      trava curta da consolidação
+//
+// Rotas (docs/ARQUITETURA.md §8 e §12):
+//   POST  /api/login                       GET /api/me              PUT /api/me/avatar
+//   GET   /api/agents                      GET /api/users           (v3: lista de usuários sem hash)
+//   GET   /api/docs?cursor=&status=        POST /api/requests       (v3: dueDate, priority, assignee, templateId)
+//   GET   /api/docs/:id                    PATCH /api/docs/:id      (v3: dueDate, priority, assignee, title)
+//   POST  /api/docs/:id/validate|approve|return|retry|run
+//   POST  /api/docs/:id/messages           (v3: pedido de ajuste ao especialista → status "revisando")
+//   GET   /api/docs/:id/versions/:v        (v3: markdown de uma versão)
+//   POST  /api/projects                    GET /api/projects        GET /api/projects/:id
+//   POST  /api/projects/:id/consolidate    (v3: cria o documento consolidado; idempotente)
+//   GET   /api/library?q=&sector=&docType=&cursor=   (v3: documentos aprovados, busca sem acento)
+//   POST  /api/tts
+// Toda geração (pedido, retry, revisão, parte de projeto e consolidação) roda em POST /api/docs/:id/run.
 
 const DEFAULT_MODEL = "claude-opus-5-5";
 const SESSION_HOURS = 12;           // sem "manter conectado"
@@ -38,6 +58,17 @@ const OUTPUTS = ["word", "excel", "pptx", "html", "pdf", "audio", "video"];
 const TTS_CHUNK_BYTES = 4500;       // limite por chamada ao Google (máx. 5.000 bytes)
 const TTS_MAX_CHARS = 30000;        // teto de narração por arquivo
 const SEARCH_MAX_CONTINUATIONS = 3; // reenvios em stop_reason "pause_turn"
+const PRIORITIES = ["baixa", "media", "alta", "urgente"];
+const MSG_MAX_CHARS = 4000;          // pedido de ajuste ao especialista
+const REVIEW_STATUSES = ["pendente_juridico", "pendente_diretor", "devolvido", "aprovado"];
+const PROJECT_MIN_AGENTS = 2;
+const PROJECT_MAX_AGENTS = 5;
+const LIB_PAGE_SIZE = 20;
+const SNIPPET_CHARS = 200;
+const META_MAX_BYTES = 1000;         // metadata do KV aceita até 1024 bytes
+const TEMPLATE_MAX_CHARS = 60000;    // markdown do modelo injetado no prompt
+const PART_MAX_CHARS = 60000;        // markdown de cada parte injetado na consolidação
+const REVISION_MARK_RE = /^[ \t]*={3}[ \t]*RESUMO[ \t]*={3}[ \t]*$/m;
 
 // ======================================================================
 // PERFIS DOS AGENTES — ponto único para colar as instruções do Projeto
@@ -51,34 +82,34 @@ const JURIDICO_CONTEXT =
 
 // floor: 0 = térreo (Suprimentos & Compras, Logística), 1 = 1º andar (Jurídico),
 //        2 = 2º andar (Planejamento & Dados, Financeiro & Custos, Técnico & Qualidade, Comunicação), 3 = cobertura (Diretoria)
-// (mesmos andares de js/config.js)
+// (mesmos andares e setores de js/config.js)
 const AGENTS = {
   // ---- Cobertura: Diretoria ----
-  diretor:      { floor: 3, name: "Diretor", profile: "Diretor de Suprimentos/Logística, com metodologia das maiores empresas do setor (Ford, Fiat, WEG, Vale, Usiminas, Ternium): visão estratégica, governança, decisão baseada em dados e postura firme e direta." },
+  diretor:      { floor: 3, sector: "diretoria", name: "Diretor", profile: "Diretor de Suprimentos/Logística, com metodologia das maiores empresas do setor (Ford, Fiat, WEG, Vale, Usiminas, Ternium): visão estratégica, governança, decisão baseada em dados e postura firme e direta." },
   // ---- Térreo: Suprimentos & Compras / Logística ----
-  suprimentos:  { floor: 0, name: "Suprimentos", profile: "Especialista Sênior em Suprimentos e Supply Chain: diligenciamento (RMS/RC/PC/PEP), SAP MM/Ariba, e análises de estoque, giro/cobertura, ruptura, OTIF, lead time, frete, malha logística e curva ABC/Kraljic; quando couber, estruture a saída em Diagnóstico, Matriz de Riscos e Plano de Ação." },
-  comprador:    { floor: 0, name: "Comprador", profile: "Comprador/Procurement: cotação, equalização técnica e comercial, negociação baseada em dados e análise de aquisição em SAP Ariba/MM." },
-  estoque:      { floor: 0, name: "Estoque", profile: "Analista de Estoque/Materiais: cadastro e controle de materiais, curva ABC, giro e cobertura, ruptura e inventário em SAP MM." },
-  mrp:          { floor: 0, name: "MRP", profile: "Planejador de Materiais (MRP): cálculo de necessidades, ponto de pedido, lead time e cobertura em SAP MM/PP." },
-  contratos:    { floor: 0, name: "Contratos", profile: "Analista de Contratos: elaboração e análise de cláusulas, medição, aditivos, SLA e garantias." },
-  logistica:    { floor: 0, name: "Logística", profile: "Especialista em Logística: malha logística, modais e frete, armazenagem, distribuição e OTIF." },
+  suprimentos:  { floor: 0, sector: "suprimentos", name: "Suprimentos", profile: "Especialista Sênior em Suprimentos e Supply Chain: diligenciamento (RMS/RC/PC/PEP), SAP MM/Ariba, e análises de estoque, giro/cobertura, ruptura, OTIF, lead time, frete, malha logística e curva ABC/Kraljic; quando couber, estruture a saída em Diagnóstico, Matriz de Riscos e Plano de Ação." },
+  comprador:    { floor: 0, sector: "suprimentos", name: "Comprador", profile: "Comprador/Procurement: cotação, equalização técnica e comercial, negociação baseada em dados e análise de aquisição em SAP Ariba/MM." },
+  estoque:      { floor: 0, sector: "suprimentos", name: "Estoque", profile: "Analista de Estoque/Materiais: cadastro e controle de materiais, curva ABC, giro e cobertura, ruptura e inventário em SAP MM." },
+  mrp:          { floor: 0, sector: "suprimentos", name: "MRP", profile: "Planejador de Materiais (MRP): cálculo de necessidades, ponto de pedido, lead time e cobertura em SAP MM/PP." },
+  contratos:    { floor: 0, sector: "suprimentos", name: "Contratos", profile: "Analista de Contratos: elaboração e análise de cláusulas, medição, aditivos, SLA e garantias." },
+  logistica:    { floor: 0, sector: "logistica", name: "Logística", profile: "Especialista em Logística: malha logística, modais e frete, armazenagem, distribuição e OTIF." },
   // ---- 2º andar: Planejamento & Dados, Financeiro & Custos, Técnico & Qualidade, Comunicação ----
-  planejamento: { floor: 2, name: "Planejamento", profile: "Engenheiro de Planejamento Sênior: Primavera P6/MS Project, Curva S, EAP/WBS, Análise de Valor Agregado (SPI/CPI/IDP), sequenciamento de montagem eletromecânica e SAP PM." },
-  dados:        { floor: 2, name: "Dados", profile: "Analista de Dados/BI: Power BI e Power Query, dashboards, KPIs e análise estatística aplicada a suprimentos e planejamento." },
-  custos:       { floor: 2, name: "Custos", profile: "Engenheiro de Custos/Orçamentista Sênior: SINAPI/SBC/CUB/TCPO, BDI (Acórdão TCU 2622/2013), CAPEX industrial (classes AACE), should-cost, EVM e SAP CO-PC; apresente composições e quantitativos quando aplicável." },
-  financeiro:   { floor: 2, name: "Financeiro", profile: "Analista Financeiro Sênior/FP&A: DRE, fluxo de caixa, budget vs actual, SAP FI e análise tributária." },
-  solda:        { floor: 2, name: "Solda", profile: "Especialista em Processos de Solda: ETC, relatórios técnicos e viabilidade, com normas (Petrobras, ABNT, NRs, ISO/AWS/ASME) e ensaios (líquido penetrante, raio X, estanqueidade); referências ESAB, Lincoln Electric, Böhler." },
-  qualidade:    { floor: 2, name: "Qualidade", profile: "Analista de Qualidade: planos de inspeção e ensaios, tratamento de não-conformidades e ISO 9001." },
-  seguranca:    { floor: 2, name: "Segurança", profile: "Engenheiro/Analista de Segurança do Trabalho: NRs, análise de risco (APR), PGR e permissões de trabalho, como pré-requisito não negociável." },
-  editor:       { floor: 2, name: "Editor", profile: "Editor e revisor meticuloso: correção gramatical, clareza e fluidez mantendo a voz do autor; em revisões, entregue primeiro o texto revisado e depois a seção \"Principais Alterações\"." },
-  humanizer:    { floor: 2, name: "Humanizer", profile: "Especialista em humanização de textos em PT-BR: reescreve para soar natural e humano, removendo marcas típicas de IA, sem alterar o sentido." },
+  planejamento: { floor: 2, sector: "planejamento", name: "Planejamento", profile: "Engenheiro de Planejamento Sênior: Primavera P6/MS Project, Curva S, EAP/WBS, Análise de Valor Agregado (SPI/CPI/IDP), sequenciamento de montagem eletromecânica e SAP PM." },
+  dados:        { floor: 2, sector: "planejamento", name: "Dados", profile: "Analista de Dados/BI: Power BI e Power Query, dashboards, KPIs e análise estatística aplicada a suprimentos e planejamento." },
+  custos:       { floor: 2, sector: "custos", name: "Custos", profile: "Engenheiro de Custos/Orçamentista Sênior: SINAPI/SBC/CUB/TCPO, BDI (Acórdão TCU 2622/2013), CAPEX industrial (classes AACE), should-cost, EVM e SAP CO-PC; apresente composições e quantitativos quando aplicável." },
+  financeiro:   { floor: 2, sector: "custos", name: "Financeiro", profile: "Analista Financeiro Sênior/FP&A: DRE, fluxo de caixa, budget vs actual, SAP FI e análise tributária." },
+  solda:        { floor: 2, sector: "tecnico", name: "Solda", profile: "Especialista em Processos de Solda: ETC, relatórios técnicos e viabilidade, com normas (Petrobras, ABNT, NRs, ISO/AWS/ASME) e ensaios (líquido penetrante, raio X, estanqueidade); referências ESAB, Lincoln Electric, Böhler." },
+  qualidade:    { floor: 2, sector: "tecnico", name: "Qualidade", profile: "Analista de Qualidade: planos de inspeção e ensaios, tratamento de não-conformidades e ISO 9001." },
+  seguranca:    { floor: 2, sector: "tecnico", name: "Segurança", profile: "Engenheiro/Analista de Segurança do Trabalho: NRs, análise de risco (APR), PGR e permissões de trabalho, como pré-requisito não negociável." },
+  editor:       { floor: 2, sector: "comunicacao", name: "Editor", profile: "Editor e revisor meticuloso: correção gramatical, clareza e fluidez mantendo a voz do autor; em revisões, entregue primeiro o texto revisado e depois a seção \"Principais Alterações\"." },
+  humanizer:    { floor: 2, sector: "comunicacao", name: "Humanizer", profile: "Especialista em humanização de textos em PT-BR: reescreve para soar natural e humano, removendo marcas típicas de IA, sem alterar o sentido." },
   // ---- 1º andar: Setor Jurídico ----
-  coord_juridico: { floor: 1, name: "Coordenador Jurídico", profile: "Coordenador Jurídico (General Counsel): estratégia jurídica, governança e gestão de riscos legais; consolida e valida pareceres do setor antes do aval do Diretor." },
-  adv_contratual: { floor: 1, name: "Adv. Contratual", profile: "Advogado Contratual: contratos de fornecimento e compras, cláusulas de responsabilidade, multas, garantias, aditivos, rescisão, arbitragem e mediação." },
-  adv_trabalhista:{ floor: 1, name: "Adv. Trabalhista", profile: "Advogado Trabalhista: relações de trabalho, terceirização e responsabilidade subsidiária, NRs sob a ótica jurídica e gestão de passivo trabalhista." },
-  adv_tributario: { floor: 1, name: "Adv. Tributário", profile: "Advogado Tributário: tributação industrial (ICMS/ICMS-ST, IPI, PIS/COFINS), créditos, regimes especiais (REIDI, Drawback) e impactos tributários em compras." },
-  adv_societario: { floor: 1, name: "Adv. Societário & Compliance", profile: "Advogado Empresarial/Societário & Compliance: governança, LGPD, due diligence de fornecedores, programa de integridade e anticorrupção." },
-  adv_ambiental:  { floor: 1, name: "Adv. Ambiental", profile: "Advogado Ambiental & Regulatório: licenciamento, condicionantes, normas ambientais aplicáveis à indústria e responsabilidade ambiental na cadeia de fornecimento." },
+  coord_juridico: { floor: 1, sector: "juridico", name: "Coordenador Jurídico", profile: "Coordenador Jurídico (General Counsel): estratégia jurídica, governança e gestão de riscos legais; consolida e valida pareceres do setor antes do aval do Diretor." },
+  adv_contratual: { floor: 1, sector: "juridico", name: "Adv. Contratual", profile: "Advogado Contratual: contratos de fornecimento e compras, cláusulas de responsabilidade, multas, garantias, aditivos, rescisão, arbitragem e mediação." },
+  adv_trabalhista:{ floor: 1, sector: "juridico", name: "Adv. Trabalhista", profile: "Advogado Trabalhista: relações de trabalho, terceirização e responsabilidade subsidiária, NRs sob a ótica jurídica e gestão de passivo trabalhista." },
+  adv_tributario: { floor: 1, sector: "juridico", name: "Adv. Tributário", profile: "Advogado Tributário: tributação industrial (ICMS/ICMS-ST, IPI, PIS/COFINS), créditos, regimes especiais (REIDI, Drawback) e impactos tributários em compras." },
+  adv_societario: { floor: 1, sector: "juridico", name: "Adv. Societário & Compliance", profile: "Advogado Empresarial/Societário & Compliance: governança, LGPD, due diligence de fornecedores, programa de integridade e anticorrupção." },
+  adv_ambiental:  { floor: 1, sector: "juridico", name: "Adv. Ambiental", profile: "Advogado Ambiental & Regulatório: licenciamento, condicionantes, normas ambientais aplicáveis à indústria e responsabilidade ambiental na cadeia de fornecimento." },
 };
 
 const DOC_STRUCT = {
@@ -128,7 +159,7 @@ export default {
   async fetch(request, env, ctx) {
     const cors = {
       "Access-Control-Allow-Origin": env.ALLOW_ORIGIN || "*",
-      "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization",
       "Vary": "Origin",
     };
@@ -153,19 +184,35 @@ export default {
       if (method === "GET" && path === "/api/me") return send({ email: user.e, name: user.n, avatar: await getAvatar(env, user.e) });
       if (method === "PUT" && path === "/api/me/avatar") return reply(await putAvatar(request, env, user));
       if (method === "GET" && path === "/api/agents") return send({ agents: publicAgents() });
+      if (method === "GET" && path === "/api/users") return send({ users: loadUsers(env).map((u) => ({ email: u.email, name: u.name })) });
       if (method === "GET" && path === "/api/docs") return send(await listDocs(env, url.searchParams));
       if (method === "POST" && path === "/api/requests") return reply(await createRequest(request, env, ctx, user));
       if (method === "POST" && path === "/api/tts") return reply(await tts(request, env, user, cors));
+      if (method === "GET" && path === "/api/library") return send(await listLibrary(env, url.searchParams));
+      if (method === "POST" && path === "/api/projects") return reply(await createProject(request, env, user));
+      if (method === "GET" && path === "/api/projects") return send(await listProjects(env, url.searchParams));
 
-      const m = path.match(/^\/api\/docs\/([A-Za-z0-9_-]{6,40})(?:\/(validate|approve|return|retry|run))?$/);
+      const pm = path.match(/^\/api\/projects\/([A-Za-z0-9_-]{6,40})(?:\/(consolidate))?$/);
+      if (pm) {
+        const project = await getProject(env, pm[1]);
+        if (!project) return send({ error: "Projeto não encontrado.", code: "not_found" }, 404);
+        if (method === "GET" && !pm[2]) return send(await projectView(env, project));
+        if (method === "POST" && pm[2] === "consolidate") return reply(await consolidate(env, user, project));
+      }
+
+      const m = path.match(/^\/api\/docs\/([A-Za-z0-9_-]{6,40})(?:\/(validate|approve|return|retry|run|messages|versions)(?:\/(\d{1,5}))?)?$/);
       if (m) {
         let doc = await getDoc(env, m[1]);
         if (!doc) return send({ error: "Documento não encontrado.", code: "not_found" }, 404);
         doc = await expireIfStale(env, doc);
+        if (m[3] !== undefined && m[2] !== "versions") return send({ error: "Rota não encontrada.", code: "not_found" }, 404);
         if (method === "GET" && !m[2]) return send({ doc });
+        if (method === "PATCH" && !m[2]) return reply(await patchDoc(request, env, user, doc));
+        if (method === "GET" && m[2] === "versions" && m[3] !== undefined) return reply(await getVersion(env, doc, parseInt(m[3], 10)));
         if (method === "POST" && m[2] === "retry") return reply(await retry(env, ctx, user, doc));
         if (method === "POST" && m[2] === "run") return reply(await runRoute(env, doc));
-        if (method === "POST" && m[2]) return reply(await transition(request, env, user, doc, m[2]));
+        if (method === "POST" && m[2] === "messages") return reply(await postMessage(request, env, user, doc));
+        if (method === "POST" && ["validate", "approve", "return"].includes(m[2])) return reply(await transition(request, env, user, doc, m[2]));
       }
       return send({ error: "Rota não encontrada.", code: "not_found" }, 404);
     } catch (e) {
@@ -176,6 +223,18 @@ export default {
 
 // ---------------------------------------------------------------- login
 function normEmail(s) { return String(s || "").trim().toLowerCase(); }
+
+// Usuários do secret USERS, sem sal/hash: [{ email, name }].
+function loadUsers(env) {
+  let raw = [];
+  try { raw = JSON.parse(env.USERS); } catch (e) { raw = []; }
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((x) => x && x.e).map((x) => ({ email: normEmail(x.e), name: String(x.n || normEmail(x.e)) }));
+}
+function findUser(env, email) {
+  const e = normEmail(email);
+  return e ? loadUsers(env).find((u) => u.email === e) || null : null;
+}
 
 async function login(request, env) {
   const ip = request.headers.get("CF-Connecting-IP") || "local";
@@ -291,13 +350,14 @@ async function putAvatar(request, env, user) {
 
 // ---------------------------------------------------------------- limite de uso
 // Janela fixa: guarda { c, r } (contagem, fim da janela em segundos). Retorna true se ainda pode.
-async function hit(env, key, max, windowSec) {
+// n > 1 consome várias unidades de uma vez (projeto com várias partes): tudo ou nada.
+async function hit(env, key, max, windowSec, n = 1) {
   const now = Math.floor(Date.now() / 1000);
   let st = null;
   try { st = JSON.parse((await env.DB.get(key)) || "null"); } catch (e) { st = null; }
   if (!st || !st.r || st.r <= now) st = { c: 0, r: now + windowSec };
-  if (st.c >= max) return false;
-  st.c += 1;
+  if (st.c + n > max) return false;
+  st.c += n;
   await env.DB.put(key, JSON.stringify(st), { expiration: Math.max(st.r, now + 60) });
   return true;
 }
@@ -309,13 +369,25 @@ function newId() {
   const rnd = Array.from(crypto.getRandomValues(new Uint8Array(5)), (b) => (b % 36).toString(36)).join("");
   return inv + rnd;
 }
+// Corta campos de texto até o JSON caber em META_MAX_BYTES (limite da metadata do KV: 1024 bytes).
+function fitMeta(meta, textKeys) {
+  for (let guard = 0; guard < 60 && utf8Len(JSON.stringify(meta)) > META_MAX_BYTES; guard++) {
+    const k = textKeys.find((key) => typeof meta[key] === "string" && meta[key].length > 12);
+    if (!k) break;
+    meta[k] = meta[k].slice(0, Math.max(12, meta[k].length - 20)).trimEnd() + "…";
+  }
+  return meta;
+}
 function summary(doc) {
-  return {
+  return fitMeta({
     id: doc.id, title: String(doc.title || "").slice(0, 120), agent: doc.agent, docType: doc.docType,
     kind: doc.kind, output: doc.output, status: doc.status,
     createdBy: doc.createdBy, createdByName: String(doc.createdByName || "").slice(0, 60),
     createdAt: doc.createdAt, updatedAt: doc.updatedAt,
-  };
+    dueDate: doc.dueDate || null, priority: doc.priority || "media",
+    assignee: doc.assignee || null, assigneeName: doc.assigneeName ? String(doc.assigneeName).slice(0, 60) : null,
+    version: doc.version || 1, projectId: doc.projectId || null, part: !!doc.part,
+  }, ["title", "createdByName", "assigneeName"]);
 }
 async function saveDoc(env, doc) {
   await env.DB.put("doc:" + doc.id, JSON.stringify(doc), { metadata: summary(doc) });
@@ -343,15 +415,53 @@ async function listDocs(env, params) {
   return { docs, cursor: cursor || null };
 }
 
+// "gerando"/"revisando" parado vira "erro" (o md anterior e o pendingRevision ficam: o retry refaz a revisão).
 async function expireIfStale(env, doc) {
-  if (doc.status !== "gerando") return doc;
+  if (doc.status !== "gerando" && doc.status !== "revisando") return doc;
   const age = Date.now() - Date.parse(doc.updatedAt || doc.createdAt || 0);
   if (age < STALE_MINUTES * 60e3) return doc;
+  const revising = doc.status === "revisando";
   doc.status = "erro";
-  doc.error = "A geração não terminou a tempo. Tente gerar de novo.";
+  doc.error = revising ? "A revisão não terminou a tempo. Tente de novo." : "A geração não terminou a tempo. Tente gerar de novo.";
   doc.updatedAt = new Date().toISOString();
+  if (revising) (doc.thread = doc.thread || []).push({ role: "agent", at: doc.updatedAt, text: "Não consegui concluir a revisão: " + doc.error });
   await saveDoc(env, doc);
   return doc;
+}
+
+// Início do fluxo de aval: parecer de advogado (exceto do Coordenador) passa antes pela validação jurídica.
+function flowStart(doc) {
+  return doc.juridico && doc.agent !== "coord_juridico" ? "pendente_juridico" : "pendente_diretor";
+}
+
+// Grava o markdown como nova versão (ver:<id>:<v>) e atualiza doc.md/version/versions (não salva o doc).
+async function addVersion(env, doc, md, by, note) {
+  doc.versions = doc.versions || [];
+  const v = doc.versions.length ? (doc.version || doc.versions.length) + 1 : 1;
+  await env.DB.put("ver:" + doc.id + ":" + v, md);
+  doc.versions.push({ v, at: new Date().toISOString(), by, note: String(note || "").slice(0, 300) });
+  doc.version = v;
+  doc.md = md;
+  return v;
+}
+
+// Documento anterior à v3 (sem versões gravadas): registra o md atual como versão 1.
+async function ensureBaseVersion(env, doc) {
+  if (doc.versions && doc.versions.length) return;
+  if (!doc.md) return;
+  await addVersion(env, doc, doc.md, "Sistema", "Versão inicial");
+}
+
+async function clearTtsCache(env, id) {
+  const r = await env.DB.list({ prefix: "tts:" + id + ":", limit: 1000 });
+  for (const k of r.keys) await env.DB.delete(k.name);
+}
+
+async function getVersion(env, doc, v) {
+  let md = Number.isInteger(v) && v >= 1 ? await env.DB.get("ver:" + doc.id + ":" + v) : null;
+  if (md === null && v === (doc.version || 1) && doc.md) md = doc.md;
+  if (md === null) return [{ error: "Versão não encontrada.", code: "not_found" }, 404];
+  return [{ v, md }, 200];
 }
 
 // status: pendente_juridico → pendente_diretor → aprovado   |   qualquer pendente → devolvido
@@ -384,12 +494,116 @@ async function transition(request, env, user, doc, action) {
   if (self) h.self = true;
   doc.history.push(h);
   await saveDoc(env, doc);
+  if (doc.status === "aprovado") await indexLibrary(env, doc); // reindexa ao reaprovar
   return [{ doc }, 200];
+}
+
+// ---------------------------------------------------------------- campos de tarefa (§12.1)
+function validDate(s) {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(s + "T00:00:00Z");
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+function cleanTitle(s) {
+  return String(s || "").replace(/[\\/:*?"<>|\n\r\t]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+// Valida dueDate/priority/assignee. partial = PATCH (só os campos enviados; null limpa prazo/responsável).
+// Retorna { fields } ou { error, code }.
+function taskFields(body, env, user, partial) {
+  const out = {};
+  if (!partial || "dueDate" in body) {
+    const d = body.dueDate;
+    if (d === undefined || d === null || d === "") out.dueDate = null;
+    else if (validDate(d)) out.dueDate = d;
+    else return { error: "Prazo inválido (use AAAA-MM-DD).", code: "bad_due_date" };
+  }
+  if (!partial || "priority" in body) {
+    const p = body.priority;
+    if ((p === undefined || p === null || p === "") && !partial) out.priority = "media";
+    else if (PRIORITIES.includes(p)) out.priority = p;
+    else return { error: "Prioridade inválida (baixa, media, alta ou urgente).", code: "bad_priority" };
+  }
+  if (!partial || "assignee" in body) {
+    const a = body.assignee;
+    if (a === undefined || a === null || a === "") {
+      if (partial) { out.assignee = null; out.assigneeName = null; }
+      else { out.assignee = user.e; out.assigneeName = (findUser(env, user.e) || {}).name || user.n; }
+    } else {
+      const u = typeof a === "string" ? findUser(env, a) : null;
+      if (!u) return { error: "Responsável deve ser um usuário cadastrado.", code: "bad_assignee" };
+      out.assignee = u.email; out.assigneeName = u.name;
+    }
+  }
+  return { fields: out };
+}
+
+const FIELD_LABELS = { dueDate: "prazo", priority: "prioridade", assignee: "responsável", title: "título" };
+
+async function patchDoc(request, env, user, doc) {
+  const body = await readJson(request);
+  const tf = taskFields(body, env, user, true);
+  if (tf.error) return [{ error: tf.error, code: tf.code }, 400];
+  const fields = tf.fields;
+  if ("title" in body) {
+    const t = cleanTitle(body.title);
+    if (!t) return [{ error: "Informe um título.", code: "bad_title" }, 400];
+    fields.title = t;
+  }
+  const changed = Object.keys(FIELD_LABELS).filter((k) => k in fields && (doc[k] ?? null) !== fields[k]);
+  if (!Object.keys(fields).length) return [{ error: "Nada para alterar.", code: "bad_request" }, 400];
+  Object.assign(doc, fields);
+  if (changed.length) {
+    const now = new Date().toISOString();
+    doc.updatedAt = now;
+    doc.history.push({ action: "edit", by: user.n, email: user.e, at: now, note: "Alterado: " + changed.map((k) => FIELD_LABELS[k]).join(", ") });
+    await saveDoc(env, doc);
+    if (doc.status === "aprovado" && changed.includes("title")) await indexLibrary(env, doc);
+  }
+  return [{ doc }, 200];
+}
+
+// ---------------------------------------------------------------- conversa com o especialista (§12.2)
+async function postMessage(request, env, user, doc) {
+  if (doc.part) return [{ error: "Partes de projeto não recebem ajustes; peça o ajuste no documento consolidado.", code: "bad_status" }, 409];
+  if (!REVIEW_STATUSES.includes(doc.status)) {
+    return [{ error: "Só é possível pedir ajuste a documentos pendentes, devolvidos ou aprovados.", code: "bad_status" }, 409];
+  }
+  const body = await readJson(request);
+  const text = String(body.text || "").trim();
+  if (!text || text.length > MSG_MAX_CHARS) return [{ error: "Escreva o pedido de ajuste (até " + MSG_MAX_CHARS + " caracteres).", code: "bad_text" }, 400];
+  if (!(await hit(env, "rl:gen:" + user.e, GEN_MAX_PER_HOUR, 3600))) {
+    return [{ error: "Limite de gerações e revisões por hora atingido. Tente mais tarde.", code: "rate_limited" }, 429];
+  }
+  const now = new Date().toISOString();
+  await ensureBaseVersion(env, doc);
+  if (doc.status === "aprovado") {
+    // revisar um aprovado reabre o fluxo: sai da biblioteca até o novo aval
+    doc.history.push({ action: "reopen", by: user.n, email: user.e, at: now });
+    delete doc.approvedBy; delete doc.approvedByEmail; delete doc.approvedAt;
+    await env.DB.delete("lib:" + doc.id);
+  }
+  doc.thread = doc.thread || [];
+  doc.thread.push({ role: "user", by: user.e, byName: user.n, at: now, text, version: doc.version || 1 });
+  doc.status = "revisando";
+  doc.pendingRevision = true;
+  delete doc.error;
+  doc.updatedAt = now;
+  doc.history.push({ action: "message", by: user.n, email: user.e, at: now });
+  await saveDoc(env, doc);
+  return [{ doc }, 200];
+}
+
+// Separa a resposta da revisão: documento antes de "===RESUMO===", resumo do que mudou depois.
+function splitRevision(text) {
+  const m = REVISION_MARK_RE.exec(text);
+  if (!m) return { md: text.trim(), summary: "" };
+  return { md: text.slice(0, m.index).trim(), summary: text.slice(m.index + m[0].length).trim().slice(0, 2000) };
 }
 
 // ---------------------------------------------------------------- pedidos (geração assíncrona)
 function publicAgents() {
-  return Object.entries(AGENTS).map(([id, a]) => ({ id, name: a.name, floor: a.floor }));
+  return Object.entries(AGENTS).map(([id, a]) => ({ id, name: a.name, floor: a.floor, sector: a.sector }));
 }
 
 function b64DecodedSize(s) {
@@ -419,6 +633,33 @@ function validateAttachments(raw) {
   return { list };
 }
 
+// Monta o registro de um documento novo (status "gerando"). Não grava.
+function newDocRecord(user, f) {
+  const now = new Date().toISOString();
+  const agent = AGENTS[f.agent];
+  const doc = {
+    id: f.id || newId(),
+    title: f.title,
+    agent: f.agent, docType: f.docType, kind: f.kind || "documento", output: f.output, desc: f.desc, md: "",
+    juridico: agent.floor === 1,
+    attachments: f.attachments || [],
+    status: "gerando",
+    dueDate: f.dueDate || null, priority: f.priority || "media",
+    assignee: f.assignee || null, assigneeName: f.assigneeName || null,
+    version: 1, versions: [], thread: [],
+    createdBy: user.e, createdByName: user.n, createdAt: now, updatedAt: now,
+    history: [{ action: "request", by: user.n, email: user.e, at: now }],
+  };
+  if (f.attKey) doc.attKey = f.attKey;
+  if (f.projectId) doc.projectId = f.projectId;
+  if (f.part) doc.part = true;
+  if (f.consolidates) doc.consolidates = f.consolidates;
+  if (f.templateId) { doc.templateId = f.templateId; doc.templateTitle = f.templateTitle; doc.templateVersion = f.templateVersion; }
+  return doc;
+}
+
+const RATE_MSG = { error: "Limite de gerações e revisões por hora atingido. Tente mais tarde.", code: "rate_limited" };
+
 async function createRequest(request, env, ctx, user) {
   const body = await readJson(request);
   const agentId = String(body.agent || "");
@@ -432,44 +673,49 @@ async function createRequest(request, env, ctx, user) {
   if (kind === "pesquisa" && env.ENABLE_WEB_SEARCH !== "1") {
     return [{ error: "A pesquisa na web não está habilitada neste servidor.", code: "search_off" }, 400];
   }
+  const tf = taskFields(body, env, user, false);
+  if (tf.error) return [{ error: tf.error, code: tf.code }, 400];
+  let template = null;
+  if (body.templateId !== undefined && body.templateId !== null && body.templateId !== "") {
+    const tid = String(body.templateId);
+    const t = /^[A-Za-z0-9_-]{6,40}$/.test(tid) ? await getDoc(env, tid) : null;
+    if (!t || t.status !== "aprovado" || t.part || !t.md) {
+      return [{ error: "O modelo escolhido não existe ou não está aprovado.", code: "bad_template" }, 400];
+    }
+    template = t;
+  }
   const att = validateAttachments(body.attachments);
   if (att.error) return [{ error: att.error, code: "bad_attachment" }, 400];
 
-  if (!(await hit(env, "rl:gen:" + user.e, GEN_MAX_PER_HOUR, 3600))) {
-    return [{ error: "Limite de gerações por hora atingido. Tente mais tarde.", code: "rate_limited" }, 429];
-  }
+  if (!(await hit(env, "rl:gen:" + user.e, GEN_MAX_PER_HOUR, 3600))) return [RATE_MSG, 429];
 
-  const now = new Date().toISOString();
-  const id = newId();
   const prefix = kind === "pesquisa" ? "PESQUISA" : docType.toUpperCase();
-  const doc = {
-    id,
-    title: (prefix + " - " + desc.slice(0, 60)).replace(/[\\/:*?"<>|\n\r]/g, " ").replace(/\s+/g, " ").trim(),
-    agent: agentId, docType, kind, output, desc, md: "",
-    juridico: agent.floor === 1,
+  const doc = newDocRecord(user, {
+    title: cleanTitle(prefix + " - " + desc.slice(0, 60)),
+    agent: agentId, docType, kind, output, desc,
     attachments: att.list.map((a) => ({ name: a.name, mediaType: a.mediaType, size: a.size })),
-    status: "gerando",
-    createdBy: user.e, createdByName: user.n, createdAt: now, updatedAt: now,
-    history: [{ action: "request", by: user.n, email: user.e, at: now }],
-  };
+    ...tf.fields,
+    templateId: template ? template.id : null,
+    templateTitle: template ? template.title : null,
+    templateVersion: template ? template.version || 1 : null,
+  });
   if (att.list.length) {
-    await env.DB.put("att:" + id, JSON.stringify(att.list.map(({ name, mediaType, data }) => ({ name, mediaType, data }))), { expirationTtl: 7 * 86400 });
+    await env.DB.put("att:" + doc.id, JSON.stringify(att.list.map(({ name, mediaType, data }) => ({ name, mediaType, data }))), { expirationTtl: 7 * 86400 });
   }
   await saveDoc(env, doc);
   // a geração roda em POST /api/docs/:id/run (ver runRoute): waitUntil só dura ~30 s após a resposta
   return [{ doc }, 200];
 }
 
+// erro → gerando (geração) ou erro → revisando (revisão que falhou: refaz o mesmo pedido de ajuste)
 async function retry(env, ctx, user, doc) {
   if (doc.status !== "erro") return [{ error: "Só é possível gerar de novo um documento com erro.", code: "bad_status" }, 409];
-  if (doc.kind === "pesquisa" && env.ENABLE_WEB_SEARCH !== "1") {
+  if (doc.kind === "pesquisa" && env.ENABLE_WEB_SEARCH !== "1" && !doc.pendingRevision) {
     return [{ error: "A pesquisa na web não está habilitada neste servidor.", code: "search_off" }, 400];
   }
-  if (!(await hit(env, "rl:gen:" + user.e, GEN_MAX_PER_HOUR, 3600))) {
-    return [{ error: "Limite de gerações por hora atingido. Tente mais tarde.", code: "rate_limited" }, 429];
-  }
+  if (!(await hit(env, "rl:gen:" + user.e, GEN_MAX_PER_HOUR, 3600))) return [RATE_MSG, 429];
   const now = new Date().toISOString();
-  doc.status = "gerando";
+  doc.status = doc.pendingRevision ? "revisando" : "gerando";
   delete doc.error;
   doc.updatedAt = now;
   doc.history.push({ action: "retry", by: user.n, email: user.e, at: now });
@@ -477,16 +723,18 @@ async function retry(env, ctx, user, doc) {
   return [{ doc }, 200];
 }
 
-// Executa a geração dentro desta requisição, que o navegador mantém aberta (sem o limite do waitUntil).
-// Trava em KV evita duas gerações simultâneas do mesmo documento; se a aba fechar no meio,
-// o documento fica "gerando" e vira "erro" após STALE_MINUTES, liberando o "Tentar de novo".
+// Executa a geração (ou a revisão) dentro desta requisição, que o navegador mantém aberta (sem o limite
+// do waitUntil). Trava em KV evita duas execuções simultâneas do mesmo documento; se a aba fechar no meio,
+// o documento fica "gerando"/"revisando" e vira "erro" após STALE_MINUTES, liberando o "Tentar de novo".
 async function runRoute(env, doc) {
-  if (doc.status !== "gerando") return [{ doc }, 200];
+  if (doc.status !== "gerando" && doc.status !== "revisando") return [{ doc }, 200];
   const lockKey = "run:" + doc.id;
   if (await env.DB.get(lockKey)) return [{ doc, running: true }, 202];
   await env.DB.put(lockKey, "1", { expirationTtl: STALE_MINUTES * 60 });
-  try { await runGeneration(env, doc.id); }
-  finally { await env.DB.delete(lockKey); }
+  try {
+    if (doc.status === "revisando") await runRevision(env, doc.id);
+    else await runGeneration(env, doc.id);
+  } finally { await env.DB.delete(lockKey); }
   return [{ doc: await getDoc(env, doc.id) }, 200];
 }
 
@@ -495,7 +743,12 @@ function defer(ctx, promise) {
   if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
 }
 
-function buildPrompt(doc, attachments) {
+const PART_RULE = "ESTE PEDIDO FAZ PARTE DE UM PROJETO COM VÁRIOS ESPECIALISTAS: contribua com a perspectiva do seu papel; outra etapa vai consolidar as contribuições em um documento único. Não tente cobrir as áreas dos outros especialistas.";
+const TEMPLATE_RULE = "Use a estrutura e o nível de detalhe deste documento aprovado como referência; não copie dados que não se apliquem ao novo pedido.";
+const CONSOLIDATE_RULE = "CONSOLIDAÇÃO: as contribuições dos especialistas estão acima, cada uma identificada pelo especialista que a escreveu. Produza um documento único e coerente, sem contradições entre as seções, citando em cada seção qual especialista contribuiu (por exemplo: \"Contribuição: Adv. Contratual\"). Onde as partes divergirem, registre a divergência e a recomendação; não invente dados que as partes não trazem.";
+
+// extras: { template: { title, md } | null, parts: [{ agent, name, md }] | null }
+function buildPrompt(doc, attachments, extras = {}) {
   const agent = AGENTS[doc.agent];
   const system = [
     PROJECT_CONTEXT,
@@ -520,6 +773,19 @@ function buildPrompt(doc, attachments) {
       content.push({ type: "text", text: 'Anexo "' + a.name + '" (' + a.mediaType + "):\n<anexo nome=\"" + a.name + "\">\n" + text + "\n</anexo>" });
     }
   }
+  if (extras.template) {
+    content.push({
+      type: "text",
+      text: 'Documento modelo (aprovado) "' + extras.template.title + '":\n<modelo>\n' + extras.template.md + "\n</modelo>\n\n" + TEMPLATE_RULE,
+    });
+  }
+  if (extras.parts && extras.parts.length) {
+    content.push({
+      type: "text",
+      text: "Contribuições dos especialistas do projeto:\n\n" + extras.parts.map((p) =>
+        '<parte especialista="' + p.name + '" id="' + p.agent + '">\n' + p.md + "\n</parte>").join("\n\n"),
+    });
+  }
   const what = doc.kind === "pesquisa"
     ? "uma pesquisa estruturada (" + DOC_STRUCT[doc.docType] + ")"
     : DOC_STRUCT[doc.docType];
@@ -527,6 +793,8 @@ function buildPrompt(doc, attachments) {
     type: "text",
     text: "Produza, em português do Brasil, " + what +
       (attachments.length ? "\n\nUse os anexos acima como base; não invente o que eles não trazem." : "") +
+      (doc.part ? "\n\n" + PART_RULE : "") +
+      (extras.parts && extras.parts.length ? "\n\n" + CONSOLIDATE_RULE : "") +
       "\n\nSolicitação recebida:\n<solicitacao>\n" + doc.desc + "\n</solicitacao>",
   });
   return { system, content };
@@ -563,9 +831,7 @@ function extractSources(blocks) {
 }
 
 // Chama a IA e devolve { md, sources, truncated, model }; lança Error com mensagem em PT-BR.
-async function generateContent(env, doc, attachments) {
-  const { system, content } = buildPrompt(doc, attachments);
-  const messages = [{ role: "user", content }];
+async function callModel(env, doc, system, messages, withSearch) {
   const payload = {
     model: env.MODEL || DEFAULT_MODEL,
     max_tokens: 16000,
@@ -574,7 +840,7 @@ async function generateContent(env, doc, attachments) {
     system,
     messages,
   };
-  if (doc.kind === "pesquisa") payload.tools = [{ type: "web_search_20260209", name: "web_search", max_uses: 5 }];
+  if (withSearch) payload.tools = [{ type: "web_search_20260209", name: "web_search", max_uses: 5 }];
 
   const blocks = [];
   let data = await callAnthropic(env, payload);
@@ -593,19 +859,48 @@ async function generateContent(env, doc, attachments) {
   return { md, sources: extractSources(blocks), truncated: data.stop_reason === "max_tokens", model: data.model || null };
 }
 
+// Carrega o que o prompt original precisa: anexos (do pedido ou do projeto), modelo e partes (consolidação).
+// strict: anexos expirados viram erro (geração); na revisão, o md atual já reflete os anexos.
+async function loadPromptInputs(env, doc, strict) {
+  let attachments = [];
+  if (doc.attachments && doc.attachments.length) {
+    try { attachments = JSON.parse((await env.DB.get(doc.attKey || "att:" + doc.id)) || "[]"); } catch (e) { attachments = []; }
+    if (attachments.length !== doc.attachments.length) {
+      if (strict) throw new Error("Os anexos deste pedido expiraram. Faça um novo pedido com os arquivos.");
+      attachments = [];
+    }
+  }
+  const extras = {};
+  if (doc.templateId) {
+    const t = await getDoc(env, doc.templateId);
+    if (t) {
+      let md = doc.templateVersion ? await env.DB.get("ver:" + t.id + ":" + doc.templateVersion) : null;
+      if (md === null) md = t.md || "";
+      if (md) extras.template = { title: t.title, md: md.slice(0, TEMPLATE_MAX_CHARS) };
+    }
+  }
+  if (doc.consolidates && doc.consolidates.length) {
+    extras.parts = [];
+    for (const pid of doc.consolidates) {
+      const p = await getDoc(env, pid);
+      if (!p || !p.md) {
+        if (strict) throw new Error("Uma das partes do projeto não está disponível para a consolidação.");
+        continue;
+      }
+      extras.parts.push({ agent: p.agent, name: AGENTS[p.agent] ? AGENTS[p.agent].name : p.agent, md: p.md.slice(0, PART_MAX_CHARS) });
+    }
+  }
+  return { attachments, extras };
+}
+
 async function runGeneration(env, id) {
   const start = await getDoc(env, id);
   if (!start || start.status !== "gerando") return;
-  let attachments = [];
-  if (start.attachments && start.attachments.length) {
-    try { attachments = JSON.parse((await env.DB.get("att:" + id)) || "[]"); } catch (e) { attachments = []; }
-  }
   let result = null, error = null;
   try {
-    if (start.attachments && start.attachments.length && attachments.length !== start.attachments.length) {
-      throw new Error("Os anexos deste pedido expiraram. Faça um novo pedido com os arquivos.");
-    }
-    result = await generateContent(env, start, attachments);
+    const { attachments, extras } = await loadPromptInputs(env, start, true);
+    const { system, content } = buildPrompt(start, attachments, extras);
+    result = await callModel(env, start, system, [{ role: "user", content }], start.kind === "pesquisa");
   } catch (e) {
     error = (e && e.message) || String(e);
   }
@@ -619,16 +914,270 @@ async function runGeneration(env, id) {
     doc.error = error.slice(0, 500);
     doc.history.push({ action: "error", by: "Sistema", at: now, note: doc.error });
   } else {
-    doc.md = result.md;
+    await addVersion(env, doc, result.md, "Sistema", doc.versions && doc.versions.length ? "Gerado de novo" : "Versão inicial");
     doc.truncated = result.truncated;
     doc.model = result.model;
     if (doc.kind === "pesquisa") doc.sources = result.sources;
     delete doc.error;
-    // parecer de advogado (exceto do próprio Coordenador) passa antes pela validação jurídica
-    doc.status = doc.juridico && doc.agent !== "coord_juridico" ? "pendente_juridico" : "pendente_diretor";
+    // parte de projeto não passa por aval: fica "concluido" até a consolidação
+    doc.status = doc.part ? "concluido" : flowStart(doc);
     doc.history.push({ action: "generate", by: "Sistema", at: now });
   }
   await saveDoc(env, doc);
+  if (doc.projectId) await touchProject(env, doc.projectId);
+}
+
+// Revisão (§12.2): mesmo system do especialista; conversa = pedido original, md atual, pedido de ajuste.
+async function runRevision(env, id) {
+  const start = await getDoc(env, id);
+  if (!start || start.status !== "revisando" || !start.pendingRevision) return;
+  const ask = [...(start.thread || [])].reverse().find((m) => m.role === "user");
+  let result = null, error = null;
+  try {
+    if (!ask) throw new Error("Não há pedido de ajuste para revisar.");
+    if (!start.md) throw new Error("O documento ainda não tem conteúdo para revisar.");
+    const { attachments, extras } = await loadPromptInputs(env, start, false);
+    const { system, content } = buildPrompt(start, attachments, extras);
+    const messages = [
+      { role: "user", content },
+      { role: "assistant", content: start.md },
+      {
+        role: "user",
+        content: "Pedido de ajuste de " + (ask.byName || "usuário") + ":\n<ajuste>\n" + ask.text + "\n</ajuste>\n\n" +
+          "Entregue o DOCUMENTO COMPLETO revisado em Markdown (não só os trechos alterados), aplicando o ajuste e mantendo as REGRAS (inclusive a linha de Status de RASCUNHO e a seção \"Avaliação crítica\"). " +
+          "Depois do documento, escreva uma linha contendo apenas ===RESUMO=== e, abaixo dela, de 1 a 3 tópicos curtos dizendo o que mudou.",
+      },
+    ];
+    const r = await callModel(env, start, system, messages, start.kind === "pesquisa" && env.ENABLE_WEB_SEARCH === "1");
+    const parts = splitRevision(r.md);
+    if (!parts.md) throw new Error("A IA não retornou o documento revisado.");
+    result = { ...r, md: parts.md, summary: parts.summary };
+  } catch (e) {
+    error = (e && e.message) || String(e);
+  }
+
+  const doc = (await getDoc(env, id)) || start;
+  if (doc.status !== "revisando") return;
+  const now = new Date().toISOString();
+  doc.updatedAt = now;
+  doc.thread = doc.thread || [];
+  if (error) {
+    // md anterior preservado; pendingRevision continua true para o "Tentar de novo" refazer a revisão
+    doc.status = "erro";
+    doc.error = error.slice(0, 500);
+    doc.thread.push({ role: "agent", at: now, text: "Não consegui concluir a revisão: " + doc.error });
+    doc.history.push({ action: "error", by: "Sistema", at: now, note: doc.error });
+  } else {
+    await ensureBaseVersion(env, doc);
+    const firstLine = (result.summary.split(/\r?\n/).find((l) => l.trim()) || "").replace(/^\s*([-*+]|\d+[.)])\s+/, "");
+    const v = await addVersion(env, doc, result.md, ask && ask.byName ? ask.byName : "Sistema", firstLine || "Revisão");
+    doc.truncated = result.truncated;
+    doc.model = result.model;
+    if (doc.kind === "pesquisa" && result.sources.length) doc.sources = result.sources;
+    doc.thread.push({ role: "agent", at: now, text: result.summary || "Documento revisado conforme o pedido.", version: v });
+    doc.pendingRevision = false;
+    delete doc.error;
+    doc.status = flowStart(doc); // volta ao início do fluxo de aval
+    doc.history.push({ action: "revise", by: "Sistema", at: now, note: "Versão " + v });
+    await clearTtsCache(env, doc.id);
+  }
+  await saveDoc(env, doc);
+}
+
+// ---------------------------------------------------------------- projetos (§12.3)
+function projectMeta(p) {
+  return fitMeta({
+    id: p.id, title: String(p.title || "").slice(0, 120), agents: p.agents, consolidator: p.consolidator,
+    docType: p.docType, output: p.output, partIds: p.partIds, consolidatedId: p.consolidatedId || null,
+    dueDate: p.dueDate || null, priority: p.priority || "media", assignee: p.assignee || null,
+    createdBy: p.createdBy, createdByName: String(p.createdByName || "").slice(0, 60),
+    createdAt: p.createdAt, updatedAt: p.updatedAt,
+  }, ["title", "createdByName"]);
+}
+async function saveProject(env, p) {
+  await env.DB.put("proj:" + p.id, JSON.stringify(p), { metadata: projectMeta(p) });
+}
+async function getProject(env, id) {
+  const raw = await env.DB.get("proj:" + id);
+  return raw ? JSON.parse(raw) : null;
+}
+async function touchProject(env, id) {
+  const p = await getProject(env, id);
+  if (!p) return;
+  p.updatedAt = new Date().toISOString();
+  await saveProject(env, p);
+}
+
+async function createProject(request, env, user) {
+  const body = await readJson(request);
+  const desc = String(body.desc || "").trim().slice(0, 8000);
+  if (!desc) return [{ error: "Descreva a solicitação.", code: "desc_required" }, 400];
+  const raw = Array.isArray(body.agents) ? body.agents.map(String) : [];
+  const agents = [...new Set(raw)];
+  if (agents.length !== raw.length || agents.length < PROJECT_MIN_AGENTS || agents.length > PROJECT_MAX_AGENTS ||
+      agents.some((a) => !AGENTS[a] || a === "diretor")) {
+    return [{ error: "Escolha de " + PROJECT_MIN_AGENTS + " a " + PROJECT_MAX_AGENTS + " especialistas diferentes (o Diretor não entra).", code: "bad_agents" }, 400];
+  }
+  const docType = DOC_STRUCT[body.docType] ? body.docType : "rel";
+  const output = OUTPUTS.includes(body.output) ? body.output : "word";
+  const tf = taskFields(body, env, user, false);
+  if (tf.error) return [{ error: tf.error, code: tf.code }, 400];
+  const att = validateAttachments(body.attachments);
+  if (att.error) return [{ error: att.error, code: "bad_attachment" }, 400];
+  if (!(await hit(env, "rl:gen:" + user.e, GEN_MAX_PER_HOUR, 3600, agents.length))) return [RATE_MSG, 429];
+
+  const id = newId();
+  const now = new Date().toISOString();
+  const title = cleanTitle(body.title) || cleanTitle(docType.toUpperCase() + " - " + desc.slice(0, 60));
+  const attMeta = att.list.map((a) => ({ name: a.name, mediaType: a.mediaType, size: a.size }));
+  const attKey = attMeta.length ? "att:" + id : null;
+  if (attKey) {
+    await env.DB.put(attKey, JSON.stringify(att.list.map(({ name, mediaType, data }) => ({ name, mediaType, data }))), { expirationTtl: 7 * 86400 });
+  }
+  const parts = [];
+  for (const a of agents) {
+    const doc = newDocRecord(user, {
+      title: cleanTitle(title.slice(0, 90) + " — parte " + AGENTS[a].name),
+      agent: a, docType, kind: "documento", output, desc,
+      attachments: attMeta, attKey, projectId: id, part: true, ...tf.fields,
+    });
+    await saveDoc(env, doc);
+    parts.push(doc);
+  }
+  const project = {
+    id, title, desc, agents, docType, output,
+    consolidator: agents.some((a) => AGENTS[a].floor === 1) ? "coord_juridico" : agents[0],
+    attachments: attMeta, partIds: parts.map((d) => d.id), consolidatedId: null,
+    ...tf.fields,
+    createdBy: user.e, createdByName: user.n, createdAt: now, updatedAt: now,
+  };
+  await saveProject(env, project);
+  return [{ project, parts }, 200];
+}
+
+async function listProjects(env, params) {
+  let cursor = params.get("cursor") || undefined;
+  const r = await env.DB.list({ prefix: "proj:", limit: PAGE_SIZE, cursor });
+  const projects = r.keys.map((k) => k.metadata).filter(Boolean);
+  return { projects, cursor: r.list_complete ? null : r.cursor || null };
+}
+
+async function projectDocs(env, project) {
+  const parts = [];
+  for (const id of project.partIds) {
+    const d = await getDoc(env, id);
+    if (d) parts.push(await expireIfStale(env, d));
+  }
+  let consolidated = project.consolidatedId ? await getDoc(env, project.consolidatedId) : null;
+  if (consolidated) consolidated = await expireIfStale(env, consolidated);
+  return { parts, consolidated };
+}
+
+async function projectView(env, project) {
+  const { parts, consolidated } = await projectDocs(env, project);
+  return { project, parts: parts.map(summary), consolidated: consolidated ? summary(consolidated) : null };
+}
+
+async function consolidate(env, user, project) {
+  const { parts, consolidated } = await projectDocs(env, project);
+  if (consolidated) return [{ project, doc: consolidated }, 200]; // idempotente
+  if (parts.length !== project.partIds.length || parts.some((d) => d.status !== "concluido")) {
+    return [{ error: "Aguarde todas as partes do projeto ficarem concluídas.", code: "parts_pending" }, 409];
+  }
+  const lockKey = "cons:" + project.id;
+  if (await env.DB.get(lockKey)) return [{ error: "A consolidação já está sendo criada. Tente de novo em instantes.", code: "busy" }, 409];
+  await env.DB.put(lockKey, "1", { expirationTtl: 60 });
+  try {
+    const fresh = (await getProject(env, project.id)) || project; // outra chamada pode ter acabado de criar
+    if (fresh.consolidatedId) {
+      const d = await getDoc(env, fresh.consolidatedId);
+      if (d) return [{ project: fresh, doc: d }, 200];
+    }
+    if (!(await hit(env, "rl:gen:" + user.e, GEN_MAX_PER_HOUR, 3600))) return [RATE_MSG, 429];
+    const doc = newDocRecord(user, {
+      title: fresh.title, agent: fresh.consolidator, docType: fresh.docType, kind: "documento", output: fresh.output,
+      desc: fresh.desc, attachments: [], projectId: fresh.id, consolidates: fresh.partIds,
+      dueDate: fresh.dueDate, priority: fresh.priority, assignee: fresh.assignee, assigneeName: fresh.assigneeName,
+    });
+    doc.history[0].action = "consolidate";
+    await saveDoc(env, doc);
+    fresh.consolidatedId = doc.id;
+    fresh.updatedAt = doc.createdAt;
+    await saveProject(env, fresh);
+    return [{ project: fresh, doc }, 200];
+  } finally {
+    await env.DB.delete(lockKey);
+  }
+}
+
+// ---------------------------------------------------------------- biblioteca (§12.4)
+// Normaliza sem acentos e em minúsculas, guardando para cada caractere normalizado a posição no original.
+function normMap(s) {
+  let n = "";
+  const map = [];
+  let i = 0;
+  for (const ch of String(s || "")) {
+    const k = ch.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+    n += k;
+    for (let j = 0; j < k.length; j++) map.push(i);
+    i += ch.length;
+  }
+  return { n, map };
+}
+function normalizeText(s) { return normMap(s).n; }
+
+async function indexLibrary(env, doc) {
+  if (doc.part || doc.status !== "aprovado") return;
+  const t = [doc.title, doc.desc, plainText(doc.md)].filter(Boolean).join("\n").slice(0, 300000);
+  const agent = AGENTS[doc.agent] || {};
+  const meta = fitMeta({
+    id: doc.id, title: String(doc.title || "").slice(0, 120), agent: doc.agent, sector: agent.sector || null,
+    docType: doc.docType, approvedAt: doc.approvedAt || null,
+    approvedByName: doc.approvedBy ? String(doc.approvedBy).slice(0, 60) : null,
+  }, ["title", "approvedByName"]);
+  await env.DB.put("lib:" + doc.id, JSON.stringify({ n: normalizeText(t), t }), { metadata: meta });
+}
+
+// Trecho de ~SNIPPET_CHARS caracteres do texto original em volta do termo (ou o início, sem termo).
+function makeSnippet(t, term) {
+  const flat = String(t || "");
+  let start = 0, end = Math.min(flat.length, SNIPPET_CHARS);
+  if (term) {
+    const { n, map } = normMap(flat);
+    const idx = n.indexOf(term);
+    if (idx >= 0) {
+      const a = map[idx];
+      const b = (map[idx + term.length - 1] ?? a) + 1;
+      start = Math.max(0, a - Math.floor((SNIPPET_CHARS - (b - a)) / 2));
+      end = Math.min(flat.length, start + SNIPPET_CHARS);
+      start = Math.max(0, end - SNIPPET_CHARS);
+    }
+  }
+  const body = flat.slice(start, end).replace(/\s+/g, " ").trim();
+  return (start > 0 ? "…" : "") + body + (end < flat.length ? "…" : "");
+}
+
+async function listLibrary(env, params) {
+  const terms = normalizeText(params.get("q") || "").split(/\s+/).filter(Boolean).slice(0, 8);
+  const sector = params.get("sector") || "";
+  const docType = params.get("docType") || "";
+  let cursor = params.get("cursor") || undefined;
+  const items = [];
+  for (let round = 0; round < 20; round++) {
+    const r = await env.DB.list({ prefix: "lib:", limit: LIB_PAGE_SIZE - items.length, cursor });
+    for (const k of r.keys) {
+      const md = k.metadata;
+      if (!md || (sector && md.sector !== sector) || (docType && md.docType !== docType)) continue;
+      let entry = null;
+      try { entry = JSON.parse((await env.DB.get(k.name)) || "null"); } catch (e) { entry = null; }
+      if (!entry) continue;
+      if (terms.length && !terms.every((w) => entry.n.includes(w))) continue;
+      items.push({ ...md, snippet: makeSnippet(entry.t, terms[0]) });
+    }
+    cursor = r.list_complete ? null : r.cursor || null;
+    if (!cursor || items.length >= LIB_PAGE_SIZE) break;
+  }
+  return { items, cursor: cursor || null };
 }
 
 // ---------------------------------------------------------------- voz (Google Cloud Text-to-Speech)
