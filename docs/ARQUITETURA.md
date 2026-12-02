@@ -230,3 +230,39 @@ export const api = {
 ## 11. Regras de conteúdo (todos)
 
 Documentos saem como `RASCUNHO — pendente de validação e aval do Diretor`, com `[a preencher]` onde faltar dado; não inventar normas, limites, tolerâncias ou parâmetros; encerrar com "Avaliação crítica". Não incluir identificadores de modelo de IA em mensagens de commit nem em comentários de código.
+
+## 12. v3 — recursos de trabalho (Backend + Interface)
+
+Quatro recursos pedidos pelo usuário: **quadro de tarefas**, **conversa com o especialista**, **pedido para vários especialistas** e **biblioteca**. Toda geração continua passando por `POST /api/docs/:id/run` (requisição que o navegador mantém aberta; trava em KV), inclusive revisões e consolidações.
+
+### 12.1 Campos de tarefa (quadro)
+
+- `POST /api/requests` aceita também: `dueDate` (`'AAAA-MM-DD'` ou null), `priority` (`'baixa'|'media'|'alta'|'urgente'`, padrão `'media'`), `assignee` (e-mail de um usuário ou null; padrão = quem pediu), `templateId` (id de documento **aprovado** usado como modelo — §12.4).
+- `PATCH /api/docs/:id` `{ dueDate?, priority?, assignee?, title? }` → `{ doc }` (histórico `action:'edit'`).
+- `GET /api/users` → `{ users: [{ email, name }] }` (lista do `USERS`, sem hash).
+- **Resumo** ganha: `dueDate, priority, assignee, assigneeName, version, projectId, part` (part = true para partes de projeto).
+- Colunas do quadro (Interface): **Gerando** (`gerando` + `revisando`), **Jurídico** (`pendente_juridico`), **Diretor** (`pendente_diretor`), **Aprovado**, **Devolvido / Erro** (`devolvido`, `erro`). Arrastar um cartão só executa transições válidas, sempre com confirmação: Jurídico→Diretor = `validate`; Diretor→Aprovado = `approve`; qualquer pendente→Devolvido = `return` (pede observação). Filtros: responsável, prioridade, setor, vencidas. Cartão mostra título, especialista (retrato pixel se disponível), prioridade (chip com rótulo), prazo (vermelho se vencido), versão.
+
+### 12.2 Conversa com o especialista (revisões)
+
+- Documento ganha `thread: [{ role:'user'|'agent', by?, byName?, at, text, version? }]` e `versions: [{ v, at, by, note }]` (o markdown de cada versão fica em KV `ver:<id>:<v>`; `doc.md` é sempre a versão atual; `doc.version` começa em 1).
+- `POST /api/docs/:id/messages` `{ text }` (1–4000 car.) → grava a mensagem em `thread`, `status:'revisando'`, `pendingRevision:true` → `{ doc }`. Permitido em `pendente_juridico`, `pendente_diretor`, `devolvido` e `aprovado` (revisar um aprovado reabre o fluxo). Interface chama `startRun(id)` em seguida.
+- `run` com `pendingRevision`: chama a IA com o mesmo system do especialista e `messages = [pedido original, assistant: md atual, user: instrução]`, pedindo o **documento completo revisado** e, depois de uma linha `===RESUMO===`, 1–3 tópicos do que mudou. O worker separa: md novo vira versão `v+1`; o resumo vira mensagem `role:'agent'` no thread. Status volta para o início do fluxo (`pendente_juridico` para advogado ≠ coordenador; senão `pendente_diretor`). Erro → `status:'erro'`, mensagem de erro no thread, md anterior preservado.
+- `GET /api/docs/:id/versions/:v` → `{ v, md }`.
+- Interface: no visualizador, painel "Conversa" com o thread (balões: usuário à direita, especialista à esquerda com retrato), campo "Pedir ajuste ao <especialista>…" e seletor de versão (ver versão anterior, comparar = destacar parágrafos alterados de forma simples).
+
+### 12.3 Pedido para vários especialistas (projeto)
+
+- `POST /api/projects` `{ title, desc, agents:[2..5 ids, sem 'diretor'], docType, output, dueDate?, priority?, assignee?, attachments? }` → `{ project, parts:[doc] }`. Cria `proj:<id>` e uma **parte** por especialista (`part:true`, `projectId`, status `gerando`; o prompt diz: "Contribua com a perspectiva do seu papel; outra etapa vai consolidar"). Partes **não** passam por aval: ao terminar, status `concluido` (novo status, rótulo "Parte concluída").
+- `GET /api/projects/:id` → `{ project, parts:[Resumo], consolidated: Resumo|null }`; `GET /api/projects` → lista (mais novo primeiro).
+- `POST /api/projects/:id/consolidate` (todas as partes `concluido`) → cria o documento consolidado (`projectId`, `agent: project.consolidator` = `'coord_juridico'` se algum agente for do Jurídico, senão o especialista do primeiro agente informado; `status:'gerando'`); o `run` dele recebe todas as partes no prompt e gera um documento único sem contradições, citando qual especialista contribuiu em cada seção. O consolidado segue o fluxo normal de aval e aparece no quadro. Idempotente (se já existe, devolve o mesmo).
+- Interface: na aba Solicitar, alternância "Um especialista / Vários especialistas" (seleção múltipla agrupada por setor, 2 a 5). Ao enviar, chama `startRun` para cada parte; quando todas concluírem, chama `consolidate` e `startRun` do consolidado. No quadro, o projeto aparece como **um cartão** com barra "3/4 partes" até existir o consolidado. Na cena: `scene.meeting(setor do primeiro especialista)` enquanto gera.
+
+### 12.4 Biblioteca
+
+- `GET /api/library?q=&sector=&docType=&cursor=` → `{ items:[{ id, title, agent, sector, docType, approvedAt, approvedByName, snippet }], cursor }`. Só documentos `aprovado` (não partes). Busca `q` sem diferenciar acentos/maiúsculas em título, descrição e conteúdo; `snippet` = trecho de ~200 caracteres em volta do termo. Índice em KV `lib:<id>` (texto normalizado, gravado no aval; reindexa ao reaprovar).
+- Interface: nova área **Biblioteca** (botão no topo ou aba), filtros por setor/tipo, busca com termo destacado no trecho, abrir no visualizador, baixar, e **"Usar como modelo"** (abre Solicitar com `templateId` preenchido e o título do modelo visível; o backend inclui o markdown do modelo no prompt: "use a estrutura e o nível de detalhe deste documento aprovado como referência; não copie dados que não se apliquem ao novo pedido").
+
+### 12.5 Regras
+
+Mesmas do §11. Novos status `revisando` ("Revisando…") e `concluido` ("Parte concluída") entram em `STATUS` do `js/config.js` (a Interface pode editar esse arquivo só para isso). Ninguém altera os motores de cena (`js/scene/**`) nem `js/export/**`/`js/markdown.js`.
