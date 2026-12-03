@@ -226,11 +226,26 @@ export default {
 // ---------------------------------------------------------------- login
 function normEmail(s) { return String(s || "").trim().toLowerCase(); }
 
+// Lê o secret USERS tolerando detalhes comuns de cópia no celular:
+// espaço/linha em volta, BOM, aspas curvas, e o prefixo "USERS=" coposto pelo campo .env.
+// Devolve { ok, list, reason }.
+function parseUsers(env) {
+  let t = String(env.USERS == null ? "" : env.USERS);
+  t = t.replace(/^\uFEFF/, "").trim();
+  if (/^USERS\s*=/.test(t)) t = t.replace(/^USERS\s*=\s*/, "").trim();
+  if ((t[0] === "\"" || t[0] === "'") && t[t.length - 1] === t[0]) t = t.slice(1, -1).trim();
+  t = t.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'");
+  if (!t) return { ok: false, list: [], reason: "O secret USERS está vazio." };
+  let v;
+  try { v = JSON.parse(t); }
+  catch (e) { return { ok: false, list: [], reason: "USERS não é um JSON válido. Gere de novo em tools/gerar-usuario.html e cole o texto inteiro (começa com [ e termina com ])." }; }
+  if (!Array.isArray(v)) return { ok: false, list: [], reason: "USERS deve ser uma lista (começa com [ e termina com ])." };
+  return { ok: true, list: v, reason: "" };
+}
+
 // Usuários do secret USERS, sem sal/hash: [{ email, name }].
 function loadUsers(env) {
-  let raw = [];
-  try { raw = JSON.parse(env.USERS); } catch (e) { raw = []; }
-  if (!Array.isArray(raw)) return [];
+  const raw = parseUsers(env).list;
   return raw.filter((x) => x && x.e).map((x) => ({ email: normEmail(x.e), name: String(x.n || normEmail(x.e)) }));
 }
 function findUser(env, email) {
@@ -249,9 +264,9 @@ async function login(request, env) {
   const pass = String(body.pass || "");
   const remember = body.remember === true;
 
-  let users = [];
-  try { users = JSON.parse(env.USERS); } catch (e) { return [{ error: "USERS inválido no Worker (JSON).", code: "config" }, 500]; }
-  if (!Array.isArray(users)) return [{ error: "USERS inválido no Worker (esperado uma lista).", code: "config" }, 500];
+  const parsed = parseUsers(env);
+  if (!parsed.ok) return [{ error: parsed.reason, code: "users_invalid" }, 500];
+  const users = parsed.list;
   const rec = users.find((x) => x && normEmail(x.e) === email);
 
   // calcula o hash mesmo se o usuário não existir (tempo de resposta uniforme)

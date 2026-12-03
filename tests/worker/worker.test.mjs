@@ -139,6 +139,21 @@ test("login por e-mail (sem diferenciar maiúsculas), remember e expiresAt", asy
   assert.equal(unknown.status, 401);
 });
 
+test("USERS tolerante a cópia: prefixo USERS=, aspas curvas e espaços", async () => {
+  const smart = JSON.stringify(USERS).replace(/"/g, "\u201C").replace(/\u201C([^\u201C]*)\u201C(:|,|\]|\})/g, "\u201C$1\u201D$2");
+  for (const v of ["  " + JSON.stringify(USERS) + "\n", "USERS=" + JSON.stringify(USERS), "\uFEFF" + JSON.stringify(USERS)]) {
+    const env = makeEnv({ USERS: v });
+    const r = await call(env, "POST", "/api/login", { body: { email: "ana@empresa.com.br", pass: "senha-da-ana-123" } });
+    assert.equal(r.status, 200, "login ok com USERS=" + JSON.stringify(v.slice(0, 12)));
+  }
+  const bad = makeEnv({ USERS: "nao é json" });
+  const rb = await call(bad, "POST", "/api/login", { body: { email: "ana@empresa.com.br", pass: "x" } });
+  assert.equal(rb.status, 500);
+  assert.equal(rb.data.code, "users_invalid");
+  const empty = makeEnv({ USERS: "   " });
+  assert.equal((await call(empty, "POST", "/api/login", { body: { email: "a@b.com", pass: "x" } })).data.code, "users_invalid");
+});
+
 test("token adulterado ou ausente → 401; /api/me com token válido", async () => {
   const env = makeEnv();
   const token = await login(env);
