@@ -35,6 +35,10 @@
   <ul id="people"></ul>
   <label for="out">Valor do secret USERS</label><textarea id="out" readonly>[]</textarea>
   <div class="note">Copie todo o conteúdo acima e cole em Cloudflare → Worker → Settings → Variables and Secrets → <b>USERS</b> (tipo Secret). O login no portal é pelo e-mail, sem diferenciar maiúsculas e minúsculas.</div>
+  <h1 style="margin-top:28px">SESSION_SECRET</h1>
+  <p>Texto aleatório que assina as sessões. Gere uma vez e cole no secret <b>SESSION_SECRET</b> do Worker. Trocar depois desconecta todo mundo.</p>
+  <button id="sec">Gerar segredo</button>
+  <label for="secOut">Valor do secret SESSION_SECRET</label><textarea id="secOut" readonly style="height:60px"></textarea>
 </div></main>
 <script>
 const list=[], MAX=3, ITER=10000;
@@ -65,6 +69,7 @@ $('go').onclick=async()=>{
   $('p').value='';$('e').value='';$('n').value='';
   say('Pessoa adicionada. Total na lista: '+list.length+'.','ok');
 };
+$('sec').onclick=()=>{const b=crypto.getRandomValues(new Uint8Array(36));$('secOut').value=btoa(String.fromCharCode(...b)).replace(/[+/=]/g,'').slice(0,48);$('secOut').select();};
 $('clr').onclick=()=>{list.length=0;render();say('Lista limpa.','');};
 </script>
 </body>
