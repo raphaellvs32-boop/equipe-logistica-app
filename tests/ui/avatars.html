@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>Galeria de avatares</title>
+<style>body{font:13px system-ui;margin:16px;background:#F7F9FB}.g{display:flex;flex-wrap:wrap;gap:14px}.c{width:96px;text-align:center}.c span{width:88px;height:88px}h2{font-size:15px;margin:18px 0 8px}</style>
+<h2>Especialistas</h2><div class="g" id="a"></div><h2>Cabelos (tipo × tamanho)</h2><div class="g" id="b"></div><h2>Roupas e acessórios</h2><div class="g" id="c"></div>
+<script type="module">
+import { AGENTS } from '../../js/config.js';
+import { avatarEl } from '../../js/ui/avatar-icon.js';
+const add=(id,av,label,seed)=>{const d=document.createElement('div');d.className='c';d.append(avatarEl(av,{seed}));d.append(Object.assign(document.createElement('div'),{textContent:label}));document.getElementById(id).append(d);};
+AGENTS.forEach(a=>add('a',a.look,a.short||a.name,a.id));
+const base={skin:'#C68A5E',hairColor:'#2B2B2B',top:'tshirt',topColor:'#A8372E'};
+for(const t of ['straight','wavy','curly','coily','bun','ponytail'])for(const l of ['buzz','short','medium','long'])add('b',{...base,hairType:t,hairLength:l},t+' · '+l,t+l);
+for(const t of ['shirt','tshirt','blouse','shirt_tie','blazer','dress'])add('c',{...base,hairType:'straight',hairLength:'short',top:t,topColor:'#27314A'},t,t);
+add('c',{...base,hairLength:'short',beard:true,glasses:true},'barba + óculos','x1');add('c',{...base,hairLength:'long',headset:true,skin:'#F2C9A2'},'headset','x2');
+window.__ok=true;
+</script>

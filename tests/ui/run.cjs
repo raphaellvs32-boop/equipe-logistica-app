@@ -430,7 +430,7 @@ test('aba Equipe: lista do andar, seleção, Solicitar trabalho; seletor de visu
   assert(await page.locator('#teamList .member-row').count() === 6, 'térreo: 6 especialistas');
   const chips = await page.locator('#teamList .tm-chip').allTextContents();
   assert(chips.length === 6 && chips.every((c) => ['Trabalhando', 'No café', 'Em conversa', 'Andando'].includes(c)), 'status em chip com rótulo: ' + chips);
-  assert(await page.locator('#teamList canvas.member-face').count() === 6, 'retratos desenhados pelo motor');
+  assert(await page.locator('#teamList .member-face.face-svg svg').count() === 6, 'avatares em vetor na lista da equipe');
   await page.click('#guide .floor[data-floor="2"]');
   await page.waitForFunction(() => document.querySelectorAll('#teamList .member-row').length === 9);
   assert((await page.textContent('#teamTitle')).includes('2º andar'), 'lista acompanha o andar visível');
@@ -472,7 +472,7 @@ test('motor pixel art real: entrada, equipe ao vivo e celular', async (b) => {
   await page.click('#skipEntrance');
   await openTab(page, 'equipe');
   await page.click('#guide .floor[data-floor="1"]');
-  await page.waitForFunction(() => document.querySelectorAll('#teamList .member-row').length === 6 && document.querySelectorAll('#teamList canvas.member-face').length === 6);
+  await page.waitForFunction(() => document.querySelectorAll('#teamList .member-row').length === 6 && document.querySelectorAll('#teamList .member-face.face-svg svg').length === 6);
   const chips = await page.locator('#teamList .tm-chip').allTextContents();
   assert(chips.length === 6 && chips.every((c) => ['Trabalhando', 'No café', 'Em conversa', 'Andando'].includes(c)), 'status ao vivo: ' + chips);
   await page.click('#teamList .member[data-id="adv_ambiental"]');
@@ -515,7 +515,7 @@ test('sem 3D: interface funciona com vista 2D e prévia SVG do avatar', async (b
   await shot(page, '30-sem-3d');
   await openTab(page, 'equipe');
   await page.waitForSelector('#teamList .member-row');
-  assert(await page.locator('#teamList .member-row').count() === 6 && await page.locator('#teamList canvas').count() === 0, 'sem cena: lista de AGENTS do andar, sem retrato');
+  assert(await page.locator('#teamList .member-row').count() === 6 && await page.locator('#teamList .face-svg svg').count() === 6, 'sem cena: lista de AGENTS do andar, com avatares em vetor');
   return s;
 });
 
@@ -552,7 +552,7 @@ test('quadro: navegação, colunas, filtros, arrastar válido/inválido e Mover 
   const nDir = mock.docs.filter((d) => d.status === 'pendente_diretor' && !d.part).length;
   assert(await page.locator('.b-col[data-col="diretor"] .bcard').count() === nDir, 'coluna Diretor com os pendentes');
   assert(await page.locator('#boardCols .bcard.late').count() > 0, 'cartões vencidos destacados');
-  assert(await page.locator('#boardCols .bcard canvas.bc-face').count() > 0, 'retrato pixel do especialista');
+  assert(await page.locator('#boardCols .bcard .bc-face.face-svg svg').count() > 0, 'avatar em vetor do especialista');
   await shot(page, '40-quadro');
   // filtros
   await page.selectOption('#bfPrio', 'urgente');

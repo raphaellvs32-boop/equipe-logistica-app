@@ -6,6 +6,7 @@ import { session } from './session.js';
 import { users, fillUserSelect } from './users.js';
 import { projects } from './projects.js';
 import { scene } from './scene-bridge.js';
+import { avatarEl } from './avatar-icon.js';
 import { docs } from './docs.js';
 import { toAttachments, fmtSize, MAX_FILES } from './attachments.js';
 
@@ -361,11 +362,7 @@ export function mountSidebar({ openDoc, onSent }) {
   function memberRow(t) {
     const a = agentById[t.id];
     const sec = SECTORS.find((x) => x.id === (t.sector || a?.sector));
-    let face = null;
-    if (scene.hasPortrait) {
-      face = h('canvas.member-face', { 'aria-hidden': 'true' });
-      if (!scene.portrait(a?.look, face)) face = null;
-    }
+    const face = a?.look ? avatarEl(a.look, { seed: a.id, cls: 'member-face' }) : null;
     const name = h('b', {}, t.name || a?.name || t.id);
     const task = h('small.member-task', {});
     const chip = h('span.chip.tm-chip', { hidden: true });
