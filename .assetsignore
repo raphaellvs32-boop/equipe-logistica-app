@@ -1,0 +1,11 @@
+.git
+.github
+.claude
+node_modules
+tests
+docs
+worker.js
+wrangler.jsonc
+.assetsignore
+.gitignore
+*.md

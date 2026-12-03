@@ -157,6 +157,8 @@ const SEARCH_RULES = [
 
 export default {
   async fetch(request, env, ctx) {
+    // Site e API no mesmo Worker: tudo que não é /api/* vem dos arquivos estáticos (binding ASSETS).
+    if (env.ASSETS && !new URL(request.url).pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
     const cors = {
       "Access-Control-Allow-Origin": env.ALLOW_ORIGIN || "*",
       "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, OPTIONS",

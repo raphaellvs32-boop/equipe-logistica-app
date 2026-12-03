@@ -1,0 +1,19 @@
+// Configuração do Cloudflare Workers (publicação automática a cada mudança na main).
+// Um único Worker serve o site (arquivos estáticos) e a API (/api/*, worker.js).
+// Segredos (ANTHROPIC_API_KEY, SESSION_SECRET, USERS, TTS_API_KEY) ficam no painel:
+// Worker → Configurações → Variáveis e segredos. Nunca neste arquivo.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "equipe-logistica-app",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  // Banco de documentos (KV). Sem "id", o wrangler cria o banco sozinho na primeira publicação.
+  "kv_namespaces": [{ "binding": "DB" }],
+  "keep_vars": true,
+  "observability": { "enabled": true }
+}

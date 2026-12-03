@@ -2,7 +2,8 @@
 // Os ids de agentes batem com o worker.js.
 
 // URL do backend (Cloudflare Worker). Preencha para não precisar informar no login.
-export const DEFAULT_BACKEND = 'https://predio-ia.raphaellvs32.workers.dev';
+// Site e API são servidos pelo mesmo Worker; então o backend é o próprio endereço do site.
+export const DEFAULT_BACKEND = typeof location !== 'undefined' && /^https?:$/.test(location.protocol) ? location.origin : '';
 
 export const FLOORS = [
   { id: 0, name: 'Térreo',    sub: 'Portaria · Suprimentos & Logística' },
