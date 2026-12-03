@@ -39,7 +39,7 @@ Até 3 pessoas, todas com acesso total. Quem aprova o próprio documento precisa
 | `ANTHROPIC_API_KEY` | Secret | chave da API Anthropic (obrigatória) |
 | `SESSION_SECRET` | Secret | texto aleatório longo, 40+ caracteres (obrigatório) |
 | `USERS` | Secret | JSON do passo 3 (obrigatório) |
-| `ALLOW_ORIGIN` | Text | `https://SEU-USUARIO.github.io` (recomendado) |
+| `ALLOW_ORIGIN` | Text | endereço do site, ex.: `https://equipe-logistica-app.pages.dev` (recomendado) |
 | `MODEL` | Text | opcional; padrão `claude-opus-5-5` |
 | `ENABLE_WEB_SEARCH` | Text | `1` libera "Pesquisa na web" (cada busca tem custo extra na API) |
 | `TTS_API_KEY` | Secret | chave do Google Cloud Text-to-Speech; sem ela, áudio fica indisponível e o vídeo sai sem narração |
@@ -47,9 +47,13 @@ Até 3 pessoas, todas com acesso total. Quem aprova o próprio documento precisa
 
 5. Copie a URL do Worker (ex.: `https://predio-ia.SEU-SUBDOMINIO.workers.dev`).
 
-## 2. Site (GitHub Pages)
+## 2. Site (Cloudflare Pages — funciona com repositório privado, grátis)
 
-1. **Settings → Pages → Deploy from a branch**, branch `main`, pasta `/ (root)`.
+1. No Cloudflare: **Workers & Pages → Create → Pages → Connect to Git**, autorize o GitHub e escolha o repositório `equipe-logistica-app`.
+2. **Production branch:** `main` · **Framework preset:** None · **Build command:** (vazio) · **Build output directory:** `/` → **Save and Deploy**.
+3. O site fica em `https://equipe-logistica-app.pages.dev` (ou nome parecido) e se atualiza sozinho a cada mudança na `main`. Use esse endereço no `ALLOW_ORIGIN` do Worker.
+
+> GitHub Pages também serve, mas só com o repositório público ou num plano pago do GitHub.
 2. Opcional: em `js/config.js`, preencha `DEFAULT_BACKEND` com a URL do Worker.
 3. Abra o site, informe a URL do Worker em **Servidor** (só na primeira vez) e entre com e-mail e senha. No primeiro acesso, cada pessoa cria o seu personagem.
 
