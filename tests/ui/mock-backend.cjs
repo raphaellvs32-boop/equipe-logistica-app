@@ -47,9 +47,9 @@ class MockBackend {
     this.revMs = revMs;
     this.libPage = libPage;
     this.users = {
-      'ana@equipe.com': { pass: 'senha-ana', name: 'Ana Souza', avatar: null },
-      'bruno@equipe.com': { pass: 'senha-bruno', name: 'Bruno Lima', avatar: { ...AVATAR_OK } },
-      'carla@equipe.com': { pass: 'senha-carla', name: 'Carla Dias', avatar: { ...AVATAR_OK, top: 'dress', topColor: '#D1A93F' } },
+      'ana@equipe.com': { pass: 'senha-ana', name: 'Ana Souza', avatar: null, role: 'admin', removable: false },
+      'bruno@equipe.com': { pass: 'senha-bruno', name: 'Bruno Lima', avatar: { ...AVATAR_OK }, role: 'user', removable: true },
+      'carla@equipe.com': { pass: 'senha-carla', name: 'Carla Dias', avatar: { ...AVATAR_OK, top: 'dress', topColor: '#D1A93F' }, role: 'user', removable: true },
     };
     this.tokens = new Map();
     this.docs = [];
@@ -163,7 +163,7 @@ class MockBackend {
       if (!u || u.pass !== body.pass) return send(401, { error: 'E-mail ou senha incorretos.', code: 'bad_login' });
       const token = 'tok-' + (++this.n) + '-' + body.email;
       this.tokens.set(token, body.email);
-      return send(200, { token, email: body.email, name: u.name, avatar: u.avatar, expiresAt: new Date(Date.now() + 3600e3).toISOString() });
+      return send(200, { token, email: body.email, name: u.name, admin: u.role === 'admin', avatar: u.avatar, expiresAt: new Date(Date.now() + 3600e3).toISOString() });
     }
     const auth = req.headers().authorization || '';
     const email = this.tokens.get(auth.replace(/^Bearer /, ''));
@@ -171,8 +171,26 @@ class MockBackend {
     const me = this.users[email];
     const now = new Date().toISOString();
 
-    if (method === 'GET' && path === '/api/me') return send(200, { email, name: me.name, avatar: me.avatar });
-    if (method === 'GET' && path === '/api/users') return send(200, { users: Object.entries(this.users).map(([e, u]) => ({ email: e, name: u.name })) });
+    if (method === 'GET' && path === '/api/me') return send(200, { email, name: me.name, admin: me.role === 'admin', avatar: me.avatar });
+    if (method === 'GET' && path === '/api/users') return send(200, { users: Object.entries(this.users).map(([e, u]) => ({ email: e, name: u.name, role: u.role || 'user', removable: u.removable !== false && (u.role || 'user') === 'user' })) });
+    if (method === 'POST' && path === '/api/admin/users') {
+      if (me.role !== 'admin') return send(403, { error: 'Só o administrador.', code: 'forbidden' });
+      const e = String(body.email || '').toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return send(400, { error: 'E-mail inválido.', code: 'bad_email' });
+      if (this.users[e] && this.users[e].removable === false) return send(409, { error: 'Reservado.', code: 'reserved' });
+      this.users[e] = { pass: '(hash)', name: String(body.name || e), avatar: null, role: 'user', removable: true };
+      return send(200, { user: { email: e, name: this.users[e].name, role: 'user', removable: true } });
+    }
+    const am = path.match(/^\/api\/admin\/users\/(.+)$/);
+    if (am && method === 'DELETE') {
+      if (me.role !== 'admin') return send(403, { error: 'Só o administrador.', code: 'forbidden' });
+      const e = decodeURIComponent(am[1]).toLowerCase();
+      if (e === email) return send(409, { error: 'Você não pode remover a si mesmo.', code: 'self' });
+      if (!this.users[e]) return send(404, { error: 'Não encontrado.', code: 'not_found' });
+      if (this.users[e].removable === false) return send(409, { error: 'Reservado.', code: 'reserved' });
+      delete this.users[e];
+      return send(200, { removed: e });
+    }
     if (method === 'PUT' && path === '/api/me/avatar') {
       if (!body.avatar || typeof body.avatar !== 'object') return send(400, { error: 'Avatar inválido.' });
       me.avatar = body.avatar;

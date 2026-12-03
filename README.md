@@ -23,7 +23,7 @@ Até 3 pessoas, todas com acesso total. Quem aprova o próprio documento precisa
 | `js/config.js` | Andares, setores, especialistas e aparência de cada um |
 | `vendor/` | Bibliotecas com versão fixa (three.js, docx, xlsx, pptxgenjs), sem depender de CDN |
 | `worker.js` | Backend (Cloudflare Worker): login, documentos, IA e voz. **As chaves ficam só aqui.** |
-| `tools/gerar-usuario.html` | Cadastra os e-mails e senhas (com hash) sem a senha sair do seu navegador |
+| `tools/gerar-usuario.html` | Alternativa para gerar o secret `USERS` (opcional; o dono usa `ADMIN_EMAIL`/`ADMIN_PASSWORD`) |
 | `docs/ARQUITETURA.md` | Contratos entre os módulos e a API |
 | `tests/` | Testes de cada parte |
 
@@ -31,14 +31,16 @@ Até 3 pessoas, todas com acesso total. Quem aprova o próprio documento precisa
 
 1. https://dash.cloudflare.com → **Workers & Pages → Create → Worker**, nome ex.: `predio-ia` → **Deploy** → **Edit code**: cole todo o `worker.js` → **Deploy**.
 2. **KV:** **Storage & Databases → KV → Create** (`predio-docs`). No Worker: **Settings → Bindings → Add → KV namespace**, *Variable name* = `DB`.
-3. **Usuários:** abra `tools/gerar-usuario.html` no navegador, cadastre até 3 pessoas (e-mail, nome, senha) e copie o resultado.
+3. **Dono:** você entra com `ADMIN_EMAIL` + `ADMIN_PASSWORD` (abaixo). Os demais usuários são cadastrados **dentro do portal**, em Configurações → Equipe (usuários). O arquivo `tools/gerar-usuario.html` e o secret `USERS` seguem funcionando como alternativa, mas não são necessários.
 4. Em **Settings → Variables and Secrets**:
 
 | Nome | Tipo | Valor |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | Secret | chave da API Anthropic (obrigatória) |
 | `SESSION_SECRET` | Secret | texto aleatório longo, 40+ caracteres (obrigatório) |
-| `USERS` | Secret | JSON do passo 3 (obrigatório) |
+| `ADMIN_EMAIL` | Secret | seu e-mail de dono (obrigatório) |
+| `ADMIN_PASSWORD` | Secret | sua senha de dono, 10+ caracteres (obrigatório) |
+| `ADMIN_NAME` | Secret | seu nome exibido (opcional) |
 | `ALLOW_ORIGIN` | Text | endereço do site, ex.: `https://equipe-logistica-app.pages.dev` (recomendado) |
 | `MODEL` | Text | opcional; padrão `claude-opus-5-5` |
 | `ENABLE_WEB_SEARCH` | Text | `1` libera "Pesquisa na web" (cada busca tem custo extra na API) |

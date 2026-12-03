@@ -1,6 +1,8 @@
 // Configurações (engrenagem): editar avatar, visual do prédio (pixel art ou 3D beta), qualidade, pular entrada, sair.
 import { h, openDialog } from './dom.js';
 import { scene, reloadScene, visualPref, K_VISUAL } from './scene-bridge.js';
+import { api } from '../api.js';
+import { hashPassword } from './pwhash.js';
 
 const K_QUALITY = 'predio_quality';
 const K_SKIP = 'predio_skip_entrance';
@@ -39,6 +41,8 @@ export function openSettings({ onEditAvatar, onLogout, user }) {
     });
     return h('label.opt', { for: 'vis-' + value }, input, h('span', {}, h('b', {}, label), h('small', {}, hint)));
   };
+  const teamSection = user?.admin ? buildTeam(user) : null;
+
   const skip = h('input', { type: 'checkbox', id: 'prefSkip', checked: prefs.skipEntrance });
   skip.addEventListener('change', () => { prefs.skipEntrance = skip.checked; });
 
@@ -60,6 +64,7 @@ export function openSettings({ onEditAvatar, onLogout, user }) {
           radio('alta', 'Alta', 'Animação a 60 quadros; no 3D, sombras e detalhes completos.'),
           radio('economica', 'Econômica', 'Mais leve para notebooks e celulares.'),
           scene.available ? null : h('p.hint', {}, 'A visualização do prédio não está ativa neste dispositivo; a preferência vale quando ela carregar.')),
+        teamSection,
         h('label.check', { for: 'prefSkip' }, skip, h('span', {}, 'Pular animação de entrada')),
       ),
       h('footer.dlg-foot', {}, h('span.grow'),
@@ -67,4 +72,60 @@ export function openSettings({ onEditAvatar, onLogout, user }) {
     ],
   });
   return dlg;
+}
+
+// Seção "Equipe (usuários)" — só para o dono/administrador.
+function buildTeam(me) {
+  const roleLabel = { admin: 'Administrador', user: 'Usuário' };
+  const listEl = h('div.team-list', {}, h('p.hint', {}, 'Carregando…'));
+  const email = h('input', { type: 'email', id: 'tuEmail', placeholder: 'email@empresa.com', autocomplete: 'off' });
+  const name = h('input', { type: 'text', id: 'tuName', placeholder: 'Nome', autocomplete: 'off' });
+  const pass = h('input', { type: 'password', id: 'tuPass', placeholder: 'Senha (mín. 10)', autocomplete: 'new-password' });
+  const msg = h('p.team-msg', { role: 'status', 'aria-live': 'polite' });
+  const addBtn = h('button.btn', { type: 'button' }, 'Adicionar');
+
+  function say(t, kind) { msg.textContent = t || ''; msg.className = 'team-msg' + (kind ? ' ' + kind : ''); }
+  function row(u) {
+    const chip = h('span.chip.tm-role', {}, roleLabel[u.role] || 'Usuário');
+    const info = h('div.tm-info', {}, h('b', {}, u.name), h('small', {}, u.email));
+    const canRemove = u.removable && u.email !== me.email;
+    const rm = canRemove
+      ? h('button.btn.sec.small', { type: 'button', onclick: () => remove(u) }, 'Remover')
+      : h('span.hint', {}, u.email === me.email ? 'Você' : 'Fixo no servidor');
+    return h('div.tm-row', {}, info, chip, rm);
+  }
+  async function refresh() {
+    try {
+      const { users } = await api.json('GET', '/api/users');
+      listEl.replaceChildren(...users.map(row));
+    } catch (e) { listEl.replaceChildren(h('p.hint', {}, 'Não foi possível carregar: ' + e.message)); }
+  }
+  async function remove(u) {
+    try {
+      await api.json('DELETE', '/api/admin/users/' + encodeURIComponent(u.email));
+      say('Removido: ' + u.name, 'ok'); refresh();
+    } catch (e) { say(e.message, 'crit'); }
+  }
+  async function add() {
+    const e = email.value.trim().toLowerCase(), n = name.value.trim(), p = pass.value;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) { say('Informe um e-mail válido.', 'crit'); email.focus(); return; }
+    if (p.length < 10) { say('A senha precisa de pelo menos 10 caracteres.', 'crit'); pass.focus(); return; }
+    addBtn.disabled = true; say('Cadastrando…');
+    try {
+      const { s, i, h: hh } = await hashPassword(p);
+      const { user } = await api.json('POST', '/api/admin/users', { email: e, name: n, s, i, h: hh });
+      email.value = ''; name.value = ''; pass.value = '';
+      say('Usuário ' + user.name + ' cadastrado.', 'ok'); refresh();
+    } catch (err) { say(err.message, 'crit'); }
+    finally { addBtn.disabled = false; }
+  }
+  addBtn.addEventListener('click', add);
+  pass.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') add(); });
+  refresh();
+
+  return h('fieldset.set-group', {}, h('legend', {}, 'Equipe (usuários)'),
+    h('p.hint', {}, 'Você cadastra e remove quem acessa o portal. A senha é protegida no navegador antes de sair daqui.'),
+    listEl,
+    h('div.team-form', {}, email, name, pass, addBtn),
+    msg);
 }

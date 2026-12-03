@@ -46,7 +46,7 @@ async function boot() {
 
 async function start(me) {
   leaving = false;
-  user = { email: me.email, name: me.name || me.email, avatar: me.avatar || null };
+  user = { email: me.email, name: me.name || me.email, admin: !!me.admin, avatar: me.avatar || null };
   session.user = user;
   if (!user.avatar) {
     const a = await openAvatarEditor({ firstTime: true, name: user.name });

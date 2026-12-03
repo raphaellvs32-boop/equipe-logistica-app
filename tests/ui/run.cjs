@@ -171,6 +171,44 @@ test('manter conectado usa localStorage e sobrevive a recarregar; deskIndex est�
   return s;
 });
 
+test('equipe (usuários): dono cadastra e remove; usuário comum não vê a seção', async (b) => {
+  const s = await setup(b);
+  const { page } = s;
+  // Bruno é usuário comum: sem seção de equipe
+  await enterAsBruno(page);
+  await page.click('#gearBtn');
+  await page.waitForSelector('.settings-dlg');
+  assert(await page.locator('.settings-dlg legend', { hasText: 'Equipe (usuários)' }).count() === 0, 'usuário comum não vê Equipe');
+  await page.click('.settings-dlg .icon-btn');
+  await page.click('#gearBtn'); await page.click('#setLogout'); await page.waitForSelector('#loginForm');
+  // Ana é administradora (dona): vê e usa a seção
+  await login(page, 'ana@equipe.com', 'senha-ana');
+  await page.waitForSelector('.avatar-dlg');       // Ana entra pela 1ª vez: cria o avatar
+  await page.click('#avRandom'); await page.click('#avSave');
+  await page.waitForSelector('body.in');
+  await page.click('#gearBtn');
+  await page.waitForSelector('.settings-dlg .team-list');
+  await page.waitForFunction(() => document.querySelectorAll('.settings-dlg .tm-row').length >= 3);
+  await shot(page, '60-equipe-usuarios');
+  // cadastra um novo usuário
+  await page.fill('#tuEmail', 'diego@equipe.com');
+  await page.fill('#tuName', 'Diego');
+  await page.fill('#tuPass', 'senha-do-diego');
+  await page.locator('.team-form .btn', { hasText: 'Adicionar' }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.settings-dlg .tm-info small')].some((e) => e.textContent === 'diego@equipe.com'));
+  // senha curta é barrada
+  await page.fill('#tuEmail', 'curto@equipe.com'); await page.fill('#tuPass', '123');
+  await page.locator('.team-form .btn', { hasText: 'Adicionar' }).click();
+  assert(await page.locator('.team-msg.crit').count() > 0, 'senha curta barrada');
+  // remove o Diego
+  const diego = page.locator('.tm-row', { hasText: 'diego@equipe.com' });
+  await diego.locator('.btn', { hasText: 'Remover' }).click();
+  await page.waitForFunction(() => ![...document.querySelectorAll('.settings-dlg .tm-info small')].some((e) => e.textContent === 'diego@equipe.com'));
+  // a própria dona não tem botão remover
+  const anaRow = page.locator('.tm-row', { hasText: 'ana@equipe.com' });
+  assert(await anaRow.locator('.btn', { hasText: 'Remover' }).count() === 0, 'dona não pode se remover');
+});
+
 test('configurações: editar avatar, qualidade, pular entrada e sair', async (b) => {
   const s = await setup(b);
   const { page, mock } = s;

@@ -690,3 +690,16 @@ body[data-route=quadro] .guide-floors, body[data-route=biblioteca] .guide-floors
 .bc-face.face-svg { width: 30px; height: 30px; }
 .lib-face.face-svg { width: 24px; height: 24px; }
 .msg-face.face-svg { width: 32px; height: 32px; }
+
+/* Configurações → Equipe (usuários) */
+.team-list { display: grid; gap: 6px; margin: 8px 0; }
+.tm-row { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.tm-info b { display: block; font-size: 14px; }
+.tm-info small { color: var(--muted); font-size: 12px; }
+.tm-role { background: var(--tint); color: var(--brandd); }
+.team-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-top: 8px; }
+.team-form input { border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; font: inherit; background: var(--bg); color: var(--ink); min-width: 0; }
+.team-msg { min-height: 18px; margin: 8px 0 0; font-size: 13px; font-weight: 600; }
+.team-msg.ok { color: var(--brandd); } .team-msg.crit { color: var(--crit); }
+.btn.small { padding: 6px 10px; min-height: 34px; font-size: 13px; }
+@media (max-width: 560px) { .team-form { grid-template-columns: 1fr; } .tm-row { grid-template-columns: 1fr auto; } .tm-row .hint, .tm-row .btn { grid-column: 2; } }

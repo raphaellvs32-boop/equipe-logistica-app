@@ -7,7 +7,11 @@
 //   Secrets
 //     ANTHROPIC_API_KEY  -> chave da API Anthropic (obrigatória)
 //     SESSION_SECRET     -> texto aleatório longo (obrigatório; assina as sessões — trocar derruba todas)
-//     USERS              -> JSON [{ e, n, s, i, h }] gerado por tools/gerar-usuario.html
+//     ADMIN_EMAIL        -> e-mail do dono (obrigatório, salvo se usar USERS)
+//     ADMIN_PASSWORD     -> senha do dono (obrigatório, salvo se usar USERS)
+//     ADMIN_NAME         -> nome exibido do dono (opcional)
+//     USERS              -> alternativa ao dono: JSON [{ e, n, s, i, h }] de tools/gerar-usuario.html
+//        (usuários extras são cadastrados no portal: Configurações -> Equipe; ficam no KV acct:<email>)
 //                           (e = e-mail, n = nome, s = sal, i = iterações PBKDF2, h = hash)
 //     TTS_API_KEY        -> opcional; chave do Google Cloud Text-to-Speech. Sem ela, /api/tts → 501
 //   Variables (texto)
@@ -161,7 +165,7 @@ export default {
     if (env.ASSETS && !new URL(request.url).pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
     const cors = {
       "Access-Control-Allow-Origin": env.ALLOW_ORIGIN || "*",
-      "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization",
       "Vary": "Origin",
     };
@@ -170,8 +174,10 @@ export default {
     const reply = (r) => (r instanceof Response ? r : send(r[0], r[1]));
 
     try {
-      const missing = ["ANTHROPIC_API_KEY", "SESSION_SECRET", "USERS", "DB"].filter((k) => !env[k]);
+      const missing = ["ANTHROPIC_API_KEY", "SESSION_SECRET", "DB"].filter((k) => !env[k]);
       if (missing.length) return send({ error: "Worker sem configuração: " + missing.join(", "), code: "config" }, 500);
+      if (!env.USERS && !(env.ADMIN_EMAIL && env.ADMIN_PASSWORD))
+        return send({ error: "Cadastre o dono: segredos ADMIN_EMAIL e ADMIN_PASSWORD (ou USERS).", code: "config" }, 500);
 
       const url = new URL(request.url);
       const path = url.pathname.replace(/\/+$/, "");
@@ -183,10 +189,13 @@ export default {
       const user = await verifySession(request, env);
       if (!user) return send({ error: "Sessão expirada. Faça login novamente.", code: "unauthorized" }, 401);
 
-      if (method === "GET" && path === "/api/me") return send({ email: user.e, name: user.n, avatar: await getAvatar(env, user.e) });
+      if (method === "GET" && path === "/api/me") return send({ email: user.e, name: user.n, admin: await isAdmin(env, user.e), avatar: await getAvatar(env, user.e) });
       if (method === "PUT" && path === "/api/me/avatar") return reply(await putAvatar(request, env, user));
       if (method === "GET" && path === "/api/agents") return send({ agents: publicAgents() });
-      if (method === "GET" && path === "/api/users") return send({ users: loadUsers(env).map((u) => ({ email: u.email, name: u.name })) });
+      if (method === "GET" && path === "/api/users") return send({ users: await usersPublic(env) });
+      if (method === "POST" && path === "/api/admin/users") return reply(await adminAddUser(request, env, user));
+      const am = path.match(/^\/api\/admin\/users\/([^/]{3,120})$/);
+      if (am && method === "DELETE") return reply(await adminRemoveUser(env, user, decodeURIComponent(am[1])));
       if (method === "GET" && path === "/api/docs") return send(await listDocs(env, url.searchParams));
       if (method === "POST" && path === "/api/requests") return reply(await createRequest(request, env, ctx, user));
       if (method === "POST" && path === "/api/tts") return reply(await tts(request, env, user, cors));
@@ -243,14 +252,88 @@ function parseUsers(env) {
   return { ok: true, list: v, reason: "" };
 }
 
-// Usuários do secret USERS, sem sal/hash: [{ email, name }].
-function loadUsers(env) {
-  const raw = parseUsers(env).list;
-  return raw.filter((x) => x && x.e).map((x) => ({ email: normEmail(x.e), name: String(x.n || normEmail(x.e)) }));
+// Salt fixo do dono (ADMIN_EMAIL/ADMIN_PASSWORD): a senha fica só no segredo do Worker,
+// e o hash é calculado a cada login. Não é o ideal de um salt por usuário, mas o dono
+// é um só e o segredo nunca sai do Cloudflare.
+const ADMIN_SALT = "cHJlZGlvLWFkbWluLXNhbHQtMDE=";
+
+// Todas as contas: dono (segredos), lista USERS (segredo) e usuários criados no portal (KV acct:<email>).
+// Cada conta: { e, n, s, i, h, role, source }. source: 'owner' | 'secret' | 'kv'.
+async function listAccounts(env) {
+  const map = new Map();
+  if (env.ADMIN_EMAIL && env.ADMIN_PASSWORD) {
+    const e = normEmail(env.ADMIN_EMAIL);
+    map.set(e, { e, n: String(env.ADMIN_NAME || e.split("@")[0]), s: ADMIN_SALT, i: 10000,
+      h: await pbkdf2(String(env.ADMIN_PASSWORD), ADMIN_SALT, 10000), role: "admin", source: "owner" });
+  }
+  for (const x of parseUsers(env).list) {
+    if (!x || !x.e || !x.s || !x.h) continue;
+    const e = normEmail(x.e);
+    map.set(e, { e, n: String(x.n || e), s: x.s, i: x.i || 10000, h: x.h,
+      role: x.role === "user" ? "user" : "admin", source: "secret" });
+  }
+  try {
+    const r = await env.DB.list({ prefix: "acct:", limit: 1000 });
+    for (const k of r.keys) {
+      const raw = await env.DB.get(k.name);
+      if (!raw) continue;
+      let x; try { x = JSON.parse(raw); } catch (e) { continue; }
+      if (!x || !x.e || !x.s || !x.h) continue;
+      const e = normEmail(x.e);
+      if (map.has(e) && map.get(e).source !== "kv") continue; // dono/secret têm prioridade
+      map.set(e, { e, n: String(x.n || e), s: x.s, i: x.i || 10000, h: x.h,
+        role: x.role === "admin" ? "admin" : "user", source: "kv" });
+    }
+  } catch (e) { /* KV indisponível: segue com dono/secret */ }
+  return map;
 }
-function findUser(env, email) {
+async function findAccount(env, email) {
   const e = normEmail(email);
-  return e ? loadUsers(env).find((u) => u.email === e) || null : null;
+  return e ? (await listAccounts(env)).get(e) || null : null;
+}
+async function isAdmin(env, email) {
+  const a = await findAccount(env, email);
+  return !!a && a.role === "admin";
+}
+async function usersPublic(env) {
+  return [...(await listAccounts(env)).values()]
+    .map((a) => ({ email: a.email || a.e, name: a.n, role: a.role, removable: a.source === "kv" }))
+    .sort((x, y) => x.name.localeCompare(y.name, "pt-BR"));
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const B64_RE = /^[A-Za-z0-9+/]+=*$/;
+
+// Dono/admin cria um usuário no portal. A senha é transformada em sal+hash NO NAVEGADOR
+// (mesmo cálculo de tools/gerar-usuario.html); o Worker recebe só { email, name, s, i, h }.
+async function adminAddUser(request, env, user) {
+  if (!(await isAdmin(env, user.e))) return [{ error: "Só o administrador pode cadastrar usuários.", code: "forbidden" }, 403];
+  const body = await readJson(request);
+  const email = normEmail(body.email);
+  const name = String(body.name || "").trim().slice(0, 60) || email.split("@")[0];
+  const s = String(body.s || ""), h = String(body.h || "");
+  const i = parseInt(body.i, 10);
+  if (!EMAIL_RE.test(email)) return [{ error: "E-mail inválido.", code: "bad_email" }, 400];
+  if (!B64_RE.test(s) || !B64_RE.test(h) || !(i >= 10000 && i <= 1000000))
+    return [{ error: "Dados de senha inválidos.", code: "bad_hash" }, 400];
+  const existing = (await listAccounts(env)).get(email);
+  if (existing && existing.source !== "kv")
+    return [{ error: "Esse e-mail já é o dono ou está na lista fixa do servidor.", code: "reserved" }, 409];
+  const makeAdmin = body.role === "admin";
+  await env.DB.put("acct:" + email, JSON.stringify({ e: email, n: name, s, i, h, role: makeAdmin ? "admin" : "user" }));
+  return [{ user: { email, name, role: makeAdmin ? "admin" : "user", removable: true } }, 200];
+}
+
+async function adminRemoveUser(env, user, emailRaw) {
+  if (!(await isAdmin(env, user.e))) return [{ error: "Só o administrador pode remover usuários.", code: "forbidden" }, 403];
+  const email = normEmail(emailRaw);
+  if (email === normEmail(user.e)) return [{ error: "Você não pode remover a si mesmo.", code: "self" }, 409];
+  const acc = (await listAccounts(env)).get(email);
+  if (!acc) return [{ error: "Usuário não encontrado.", code: "not_found" }, 404];
+  if (acc.source !== "kv") return [{ error: "Esse usuário vem dos segredos do servidor; remova pelo painel do Cloudflare.", code: "reserved" }, 409];
+  await env.DB.delete("acct:" + email);
+  await env.DB.delete("user:" + email); // avatar
+  return [{ removed: email }, 200];
 }
 
 async function login(request, env) {
@@ -264,13 +347,11 @@ async function login(request, env) {
   const pass = String(body.pass || "");
   const remember = body.remember === true;
 
-  const parsed = parseUsers(env);
-  if (!parsed.ok) return [{ error: parsed.reason, code: "users_invalid" }, 500];
-  const users = parsed.list;
-  const rec = users.find((x) => x && normEmail(x.e) === email);
+  if (env.USERS) { const pu = parseUsers(env); if (!pu.ok) return [{ error: pu.reason, code: "users_invalid" }, 500]; }
+  const rec = await findAccount(env, email);
 
   // calcula o hash mesmo se o usuário não existir (tempo de resposta uniforme)
-  const salt = rec ? rec.s : "AAAAAAAAAAAAAAAAAAAAAA==";
+  const salt = rec ? rec.s : ADMIN_SALT;
   const iter = rec && rec.i ? rec.i : 10000;
   const hash = await pbkdf2(pass, salt, iter);
   const ok = !!rec && email.length > 0 && pass.length > 0 && timingSafeEqual(hash, rec.h);
@@ -280,11 +361,11 @@ async function login(request, env) {
     return [{ error: "E-mail ou senha inválidos.", code: "invalid_login" }, 401];
   }
   await env.DB.delete(rlKey);
-  const e = normEmail(rec.e);
+  const e = rec.e;
   const n = rec.n || e;
   const exp = Date.now() + (remember ? REMEMBER_DAYS * 24 : SESSION_HOURS) * 3600e3;
   const token = await signSession(env, { e, n, exp });
-  return [{ token, email: e, name: n, avatar: await getAvatar(env, e), expiresAt: new Date(exp).toISOString() }, 200];
+  return [{ token, email: e, name: n, admin: rec.role === "admin", avatar: await getAvatar(env, e), expiresAt: new Date(exp).toISOString() }, 200];
 }
 
 async function pbkdf2(pass, saltB64, iterations) {
@@ -528,7 +609,7 @@ function cleanTitle(s) {
 
 // Valida dueDate/priority/assignee. partial = PATCH (só os campos enviados; null limpa prazo/responsável).
 // Retorna { fields } ou { error, code }.
-function taskFields(body, env, user, partial) {
+async function taskFields(body, env, user, partial) {
   const out = {};
   if (!partial || "dueDate" in body) {
     const d = body.dueDate;
@@ -546,11 +627,11 @@ function taskFields(body, env, user, partial) {
     const a = body.assignee;
     if (a === undefined || a === null || a === "") {
       if (partial) { out.assignee = null; out.assigneeName = null; }
-      else { out.assignee = user.e; out.assigneeName = (findUser(env, user.e) || {}).name || user.n; }
+      else { out.assignee = user.e; out.assigneeName = user.n; }
     } else {
-      const u = typeof a === "string" ? findUser(env, a) : null;
+      const u = typeof a === "string" ? await findAccount(env, a) : null;
       if (!u) return { error: "Responsável deve ser um usuário cadastrado.", code: "bad_assignee" };
-      out.assignee = u.email; out.assigneeName = u.name;
+      out.assignee = u.e; out.assigneeName = u.n;
     }
   }
   return { fields: out };
@@ -560,7 +641,7 @@ const FIELD_LABELS = { dueDate: "prazo", priority: "prioridade", assignee: "resp
 
 async function patchDoc(request, env, user, doc) {
   const body = await readJson(request);
-  const tf = taskFields(body, env, user, true);
+  const tf = await taskFields(body, env, user, true);
   if (tf.error) return [{ error: tf.error, code: tf.code }, 400];
   const fields = tf.fields;
   if ("title" in body) {
@@ -691,7 +772,7 @@ async function createRequest(request, env, ctx, user) {
   if (kind === "pesquisa" && env.ENABLE_WEB_SEARCH !== "1") {
     return [{ error: "A pesquisa na web não está habilitada neste servidor.", code: "search_off" }, 400];
   }
-  const tf = taskFields(body, env, user, false);
+  const tf = await taskFields(body, env, user, false);
   if (tf.error) return [{ error: tf.error, code: tf.code }, 400];
   let template = null;
   if (body.templateId !== undefined && body.templateId !== null && body.templateId !== "") {
@@ -1038,7 +1119,7 @@ async function createProject(request, env, user) {
   }
   const docType = DOC_STRUCT[body.docType] ? body.docType : "rel";
   const output = OUTPUTS.includes(body.output) ? body.output : "word";
-  const tf = taskFields(body, env, user, false);
+  const tf = await taskFields(body, env, user, false);
   if (tf.error) return [{ error: tf.error, code: tf.code }, 400];
   const att = validateAttachments(body.attachments);
   if (att.error) return [{ error: att.error, code: "bad_attachment" }, 400];

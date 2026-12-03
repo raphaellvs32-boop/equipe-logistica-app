@@ -154,11 +154,48 @@ test("USERS tolerante a cópia: prefixo USERS=, aspas curvas e espaços", async 
   assert.equal((await call(empty, "POST", "/api/login", { body: { email: "a@b.com", pass: "x" } })).data.code, "users_invalid");
 });
 
+test("dono por ADMIN_EMAIL/ADMIN_PASSWORD (sem USERS) e gestão de usuários no portal", async () => {
+  const env = { ANTHROPIC_API_KEY: "k", SESSION_SECRET: "segredo-bem-longo-de-teste", DB: new MockKV(),
+    ADMIN_EMAIL: "Dono@Empresa.com", ADMIN_PASSWORD: "senha-do-dono-123", ADMIN_NAME: "Raphael" };
+  // login do dono
+  const bad = await call(env, "POST", "/api/login", { body: { email: "dono@empresa.com", pass: "errada" } });
+  assert.equal(bad.status, 401);
+  const r = await call(env, "POST", "/api/login", { body: { email: "DONO@empresa.com", pass: "senha-do-dono-123" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.admin, true);
+  const token = r.data.token;
+  assert.equal((await call(env, "GET", "/api/me", { token })).data.admin, true);
+
+  // cadastra um usuário comum (senha já em sal+hash, como o navegador manda)
+  const u = await makeUser("maria@empresa.com", "Maria", "senha-da-maria-1");
+  const add = await call(env, "POST", "/api/admin/users", { token, body: { email: u.e, name: u.n, s: u.s, i: u.i, h: u.h } });
+  assert.equal(add.status, 200, JSON.stringify(add.data));
+  assert.equal(add.data.user.removable, true);
+  // aparece na lista
+  const list = await call(env, "GET", "/api/users", { token });
+  assert.ok(list.data.users.some((x) => x.email === "maria@empresa.com" && x.role === "user" && x.removable));
+  // Maria consegue entrar e NÃO é admin
+  const rm = await call(env, "POST", "/api/login", { body: { email: "maria@empresa.com", pass: "senha-da-maria-1" } });
+  assert.equal(rm.status, 200);
+  assert.equal(rm.data.admin, false);
+  // Maria não pode cadastrar nem remover
+  const u2 = await makeUser("joao@empresa.com", "João", "senha-do-joao-1");
+  assert.equal((await call(env, "POST", "/api/admin/users", { token: rm.data.token, body: { email: u2.e, name: u2.n, s: u2.s, i: u2.i, h: u2.h } })).status, 403);
+  // não pode sobrescrever o dono
+  const ud = await makeUser("dono@empresa.com", "X", "outra");
+  assert.equal((await call(env, "POST", "/api/admin/users", { token, body: { email: ud.e, name: ud.n, s: ud.s, i: ud.i, h: ud.h } })).status, 409);
+  // dono não remove a si mesmo
+  assert.equal((await call(env, "DELETE", "/api/admin/users/dono@empresa.com", { token })).status, 409);
+  // dono remove a Maria
+  assert.equal((await call(env, "DELETE", "/api/admin/users/maria@empresa.com", { token })).status, 200);
+  assert.equal((await call(env, "POST", "/api/login", { body: { email: "maria@empresa.com", pass: "senha-da-maria-1" } })).status, 401);
+});
+
 test("token adulterado ou ausente → 401; /api/me com token válido", async () => {
   const env = makeEnv();
   const token = await login(env);
   const me = await call(env, "GET", "/api/me", { token });
-  assert.deepEqual(me.data, { email: "ana@empresa.com.br", name: "Ana", avatar: null });
+  assert.deepEqual(me.data, { email: "ana@empresa.com.br", name: "Ana", admin: true, avatar: null });
   const [body, sig] = token.split(".");
   const payload = JSON.parse(Buffer.from(body, "base64url").toString());
   payload.e = "bruno@empresa.com.br";
@@ -625,7 +662,7 @@ test("§12.1 campos de tarefa: padrões, validação, Resumo e GET /api/users", 
   assert.equal(s.desc, undefined, "Resumo não carrega a descrição");
 
   const users = await call(env, "GET", "/api/users", { token });
-  assert.deepEqual(users.data.users, [{ email: "ana@empresa.com.br", name: "Ana" }, { email: "bruno@empresa.com.br", name: "Bruno" }]);
+  assert.deepEqual(users.data.users, [{ email: "ana@empresa.com.br", name: "Ana", role: "admin", removable: false }, { email: "bruno@empresa.com.br", name: "Bruno", role: "admin", removable: false }]);
   assert.equal((await call(env, "GET", "/api/users", {})).status, 401);
 });
 
