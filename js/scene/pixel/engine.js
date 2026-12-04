@@ -51,7 +51,7 @@ const CSS = `
 .px-tag{position:absolute;transform:translate(-50%,0);background:#1C1420;color:#fff;font-size:max(11px,calc(var(--u)*6));line-height:1;padding:.1em .35em;border-radius:2px;white-space:nowrap}
 .px-neon{position:absolute;transform:translate(-50%,-50%);font-size:max(13px,calc(var(--u)*11));line-height:1;color:#19E3FF;background:#120B1FDD;border:max(1px,calc(var(--u)*.7)) solid #FF2BD6;border-radius:4px;padding:.06em .4em 0;white-space:nowrap;text-shadow:0 0 4px #19E3FF,0 0 10px #FF2BD6;box-shadow:0 0 calc(var(--u)*4) #FF2BD666}
 .px-neon b{color:#9BE000;font-weight:400;text-shadow:0 0 4px #84BD00}
-.px-neon.ext{background:transparent;border:0;box-shadow:none;font-size:max(14px,calc(var(--u)*12.5))}
+.px-neon.ext{font-size:max(13px,calc(var(--u)*11))}
 .px-flr{position:absolute;transform:translateY(-50%);font-size:max(10px,calc(var(--u)*6.4));line-height:1.1;color:#F3EDE4;white-space:nowrap;pointer-events:auto;cursor:pointer;background:#1C142099;padding:.05em .35em;border-radius:2px;border-left:max(2px,calc(var(--u)*1.2)) solid var(--c,#84BD00)}
 .px-flr:hover{background:#1C1420}
 @media (prefers-reduced-motion:reduce){.px-neon{text-shadow:none}}
@@ -697,13 +697,8 @@ export async function createScene(container, { agents = [], sectors = [], floors
       R(BX + 63, g0 + 7, 2, g1 - g0 - 7, '#5F8A00'); R(BX + 52, g0 + 7, 24, 3, '#E9F8FF');
       R(BX + 44, g1, 40, 2, '#9AA3AE');
       // estrutura e letreiro no topo
-      R(BX + 22, 48, 3, 18, '#3A3F48'); R(BX + BW - 25, 48, 3, 18, '#3A3F48'); R(BX + 22, 56, BW - 44, 2, '#3A3F48');
-      const glow = 0.85 + Math.sin(time * 3) * 0.05 + (((time * 7) | 0) % 37 === 0 ? -0.3 : 0);
-      R(BX + 6, 24, BW - 12, 26, '#120B1F');
-      ctx.globalAlpha = Math.max(0.4, glow);
-      R(BX + 6, 24, BW - 12, 2, '#FF2BD6'); R(BX + 6, 48, BW - 12, 2, '#FF2BD6'); R(BX + 6, 24, 2, 26, '#FF2BD6'); R(BX + BW - 8, 24, 2, 26, '#FF2BD6');
-      R(BX + 9, 27, BW - 18, 1, '#19E3FF'); R(BX + 9, 46, BW - 18, 1, '#19E3FF');
-      ctx.globalAlpha = 1;
+      // só a estrutura de apoio no canvas; a moldura do letreiro é a caixa HTML (.px-neon.ext), que envolve o texto
+      R(BX + 22, 44, 3, 22, '#3A3F48'); R(BX + BW - 25, 44, 3, 22, '#3A3F48'); R(BX + 22, 56, BW - 44, 2, '#3A3F48');
       // postes, árvores
       for (const lx of [56, 262]) {
         ctx.globalAlpha = 0.07; for (let i = 0; i < 40; i += 2) R(lx + 1 - 2 - i / 4, 141 + i, 4 + i / 2, 2, '#FFE9A8');
