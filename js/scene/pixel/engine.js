@@ -51,7 +51,7 @@ const CSS = `
 .px-tag{position:absolute;transform:translate(-50%,0);background:#1C1420;color:#fff;font-size:max(11px,calc(var(--u)*6));line-height:1;padding:.1em .35em;border-radius:2px;white-space:nowrap}
 .px-neon{position:absolute;transform:translate(-50%,-50%);font-size:max(13px,calc(var(--u)*11));line-height:1;color:#19E3FF;background:#120B1FDD;border:max(1px,calc(var(--u)*.7)) solid #FF2BD6;border-radius:4px;padding:.06em .4em 0;white-space:nowrap;text-shadow:0 0 4px #19E3FF,0 0 10px #FF2BD6;box-shadow:0 0 calc(var(--u)*4) #FF2BD666}
 .px-neon b{color:#9BE000;font-weight:400;text-shadow:0 0 4px #84BD00}
-.px-neon.ext{background:transparent;border:0;box-shadow:none;font-size:max(12px,calc(var(--u)*10))}
+.px-neon.ext{background:transparent;border:0;box-shadow:none;font-size:max(14px,calc(var(--u)*12.5))}
 .px-flr{position:absolute;transform:translateY(-50%);font-size:max(10px,calc(var(--u)*6.4));line-height:1.1;color:#F3EDE4;white-space:nowrap;pointer-events:auto;cursor:pointer;background:#1C142099;padding:.05em .35em;border-radius:2px;border-left:max(2px,calc(var(--u)*1.2)) solid var(--c,#84BD00)}
 .px-flr:hover{background:#1C1420}
 @media (prefers-reduced-motion:reduce){.px-neon{text-shadow:none}}
@@ -581,7 +581,28 @@ export async function createScene(container, { agents = [], sectors = [], floors
     const c = lerp(a, b, t); return `rgb(${c[0]},${c[1]},${c[2]})`;
   }
   // decide céu (cor, dia/noite) a partir do clima atual e da hora local
-  const SHORT = { limpo: 'Limpo', nuvens: 'Nuvens', nublado: 'Nublado', garoa: 'Garoa', chuva: 'Chuva', chuva_forte: 'Chuva', tempestade: 'Tempestade', neve: 'Neve', neblina: 'Neblina' };
+  // ícone pixel do tempo para o letreiro (SVG inline; 1em de altura, alinhado ao texto)
+  const WICON = {
+    sun:   '<rect x="3" y="3" width="4" height="4" fill="#FFD23F"/><rect x="4" y="4" width="2" height="2" fill="#FFE27A"/><rect x="4" y="1" width="2" height="1" fill="#FFE27A"/><rect x="4" y="8" width="2" height="1" fill="#FFE27A"/><rect x="1" y="4" width="1" height="2" fill="#FFE27A"/><rect x="8" y="4" width="1" height="2" fill="#FFE27A"/>',
+    moon:  '<path d="M3 2 h3 v1 h-2 v4 h2 v1 h-3 z" fill="#F3EDE4"/><rect x="5" y="2" width="2" height="6" fill="#F3EDE4"/><rect x="7" y="3" width="1" height="4" fill="#D9D0C2"/>',
+    cloud: '<rect x="2" y="5" width="6" height="2" fill="#E9ECF2"/><rect x="3" y="3" width="4" height="2" fill="#F6F8FC"/><rect x="2" y="6" width="6" height="1" fill="#C3C9D6"/>',
+    rain:  '<rect x="2" y="3" width="6" height="2" fill="#D7DBE6"/><rect x="3" y="2" width="4" height="1" fill="#F2F5FA"/><rect x="3" y="6" width="1" height="2" fill="#7FC4E0"/><rect x="5" y="6" width="1" height="2" fill="#7FC4E0"/><rect x="7" y="6" width="1" height="2" fill="#7FC4E0"/>',
+    storm: '<rect x="2" y="2" width="6" height="2" fill="#8A8E9A"/><rect x="3" y="1" width="4" height="1" fill="#AAB0BC"/><path d="M5 4 h2 l-1 2 h1 l-2 3 v-2 h-1 z" fill="#FFD23F"/>',
+    snow:  '<rect x="2" y="3" width="6" height="2" fill="#E9ECF2"/><rect x="3" y="2" width="4" height="1" fill="#FBFCFE"/><rect x="3" y="7" width="1" height="1" fill="#fff"/><rect x="5" y="7" width="1" height="1" fill="#fff"/><rect x="7" y="7" width="1" height="1" fill="#fff"/>',
+  };
+  function iconKey(cond, isDay) {
+    if (cond === 'limpo') return isDay ? 'sun' : 'moon';
+    if (cond === 'nuvens' || cond === 'nublado' || cond === 'neblina') return 'cloud';
+    if (cond === 'garoa' || cond === 'chuva' || cond === 'chuva_forte') return 'rain';
+    if (cond === 'tempestade') return 'storm';
+    if (cond === 'neve') return 'snow';
+    return 'cloud';
+  }
+  function weatherIcon() {
+    if (!weather.ok) return '';
+    const k = iconKey(weather.cond, weather.isDay);
+    return `<svg viewBox="0 0 10 10" shape-rendering="crispEdges" style="height:.8em;width:.8em;vertical-align:-.05em;margin:0 .15ch 0 .1ch">${WICON[k]}</svg>`;
+  }
   function computeSky() {
     const hr = localHour();
     const cond = weather.ok ? weather.cond : 'limpo';
@@ -676,13 +697,12 @@ export async function createScene(container, { agents = [], sectors = [], floors
       R(BX + 63, g0 + 7, 2, g1 - g0 - 7, '#5F8A00'); R(BX + 52, g0 + 7, 24, 3, '#E9F8FF');
       R(BX + 44, g1, 40, 2, '#9AA3AE');
       // estrutura e letreiro no topo
-      const NX = BX - 16, NW = BW + 32;
-      R(BX + 22, 48, 3, 18, '#3A3F48'); R(BX + BW - 25, 48, 3, 18, '#3A3F48'); R(NX + 22, 56, NW - 44, 2, '#3A3F48');
+      R(BX + 22, 48, 3, 18, '#3A3F48'); R(BX + BW - 25, 48, 3, 18, '#3A3F48'); R(BX + 22, 56, BW - 44, 2, '#3A3F48');
       const glow = 0.85 + Math.sin(time * 3) * 0.05 + (((time * 7) | 0) % 37 === 0 ? -0.3 : 0);
-      R(NX, 24, NW, 26, '#120B1F');
+      R(BX + 6, 24, BW - 12, 26, '#120B1F');
       ctx.globalAlpha = Math.max(0.4, glow);
-      R(NX, 24, NW, 2, '#FF2BD6'); R(NX, 48, NW, 2, '#FF2BD6'); R(NX, 24, 2, 26, '#FF2BD6'); R(NX + NW - 2, 24, 2, 26, '#FF2BD6');
-      R(NX + 3, 27, NW - 6, 1, '#19E3FF'); R(NX + 3, 46, NW - 6, 1, '#19E3FF');
+      R(BX + 6, 24, BW - 12, 2, '#FF2BD6'); R(BX + 6, 48, BW - 12, 2, '#FF2BD6'); R(BX + 6, 24, 2, 26, '#FF2BD6'); R(BX + BW - 8, 24, 2, 26, '#FF2BD6');
+      R(BX + 9, 27, BW - 18, 1, '#19E3FF'); R(BX + 9, 46, BW - 18, 1, '#19E3FF');
       ctx.globalAlpha = 1;
       // postes, árvores
       for (const lx of [56, 262]) {
@@ -788,8 +808,7 @@ export async function createScene(container, { agents = [], sectors = [], floors
     clockT -= dt;
     if (neonEl && clockT <= 0) {
       clockT = 1; const c = clockText();
-      let w = weather.ok ? ` <b>·</b> ${esc(weather.tempC + '°')}` : '';
-      if (weather.ok && view === 'exterior') { const sh = weather.cond === 'limpo' && weather.isDay ? 'Sol' : SHORT[weather.cond]; if (sh) w += ` ${esc(sh)}`; }
+      const w = weather.ok ? ` <b>·</b> ${weatherIcon()}${esc(weather.tempC + '°')}` : '';
       neonEl.innerHTML = `${esc(c.hm)} <b>·</b> ${esc(c.rest)}${w}`;
     }
   }
