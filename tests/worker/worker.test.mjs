@@ -46,6 +46,7 @@ class MockKV {
 // ------------------------------------------------------------------ fetch simulado
 const calls = [];
 let anthropicQueue = [];   // respostas (ou funções) na ordem
+let meteoFail = false;
 let ttsHandler = null;
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, init = {}) => {
@@ -61,6 +62,10 @@ globalThis.fetch = async (input, init = {}) => {
   if (url.startsWith("https://texttospeech.googleapis.com/")) {
     const r = ttsHandler(body, url);
     return new Response(JSON.stringify(r.body), { status: r.status || 200, headers: { "content-type": "application/json" } });
+  }
+  if (url.startsWith("https://api.open-meteo.com/")) {
+    if (meteoFail) return new Response("erro", { status: 500 });
+    return new Response(JSON.stringify({ current: { temperature_2m: 24.6, weather_code: 95, is_day: 1 } }), { status: 200, headers: { "content-type": "application/json" } });
   }
   throw new Error("rede bloqueada nos testes: " + url);
 };
@@ -119,6 +124,32 @@ async function generateDoc(env, token, body, aiResponses = [aiText("Status: RASC
 // ------------------------------------------------------------------ mini executor
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
+
+test("clima de Ipatinga: mapeia o código WMO, arredonda a temperatura e cacheia", async () => {
+  const env = makeEnv();
+  const token = await login(env);
+  meteoFail = false;
+  const r = await call(env, "GET", "/api/weather", { token });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.ok, true);
+  assert.equal(r.data.tempC, 25);
+  assert.equal(r.data.cond, "tempestade");
+  assert.equal(r.data.isDay, true);
+  // segunda chamada vem do cache: não bate na rede de novo
+  const before = calls.filter((c) => c.url.startsWith("https://api.open-meteo.com/")).length;
+  await call(env, "GET", "/api/weather", { token });
+  const after = calls.filter((c) => c.url.startsWith("https://api.open-meteo.com/")).length;
+  assert.equal(after, before, "usou o cache do KV");
+  // falha de rede: ok:false, sem quebrar
+  const env2 = makeEnv();
+  const t2 = await login(env2);
+  meteoFail = true;
+  const rf = await call(env2, "GET", "/api/weather", { token: t2 });
+  assert.equal(rf.status, 200);
+  assert.equal(rf.data.ok, false);
+  meteoFail = false;
+});
+
 
 // ================================================================== testes
 test("login por e-mail (sem diferenciar maiúsculas), remember e expiresAt", async () => {
@@ -1097,7 +1128,7 @@ for (const t of tests) {
   }
 }
 console.log(`\n${pass} passaram, ${fail} falharam (de ${tests.length})`);
-if (calls.some((c) => !c.url.startsWith("https://api.anthropic.com/") && !c.url.startsWith("https://texttospeech.googleapis.com/"))) {
+if (calls.some((c) => !c.url.startsWith("https://api.anthropic.com/") && !c.url.startsWith("https://texttospeech.googleapis.com/") && !c.url.startsWith("https://api.open-meteo.com/"))) {
   console.log("chamada de rede inesperada"); process.exitCode = 1;
 }
 if (fail) process.exitCode = 1;

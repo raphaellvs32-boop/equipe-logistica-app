@@ -158,6 +158,7 @@ class MockBackend {
     this.log.push({ method, path: path + url.search, body });
     const send = (status, obj) => route.fulfill({ status, contentType: 'application/json; charset=utf-8', body: JSON.stringify(obj) });
 
+    if (method === 'GET' && path === '/api/weather') return send(200, this.weather || { name: 'Ipatinga', ok: true, tempC: 24, code: 95, isDay: true, cond: 'tempestade', label: 'Tempestade' });
     if (method === 'POST' && path === '/api/login') {
       const u = this.users[String(body.email || '').toLowerCase()];
       if (!u || u.pass !== body.pass) return send(401, { error: 'E-mail ou senha incorretos.', code: 'bad_login' });

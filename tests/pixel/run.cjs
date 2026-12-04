@@ -34,6 +34,7 @@ async function open(browser, { width = 1280, height = 832, speed = 3 } = {}) {
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  await page.route('**/api/weather', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ name: 'Ipatinga', ok: true, tempC: 24, code: 95, isDay: true, cond: 'tempestade', label: 'Tempestade' }) }));
   await page.goto(`${ORIGIN}/tests/pixel/demo.html?clean&speed=${speed}`);
   await page.waitForFunction(() => window.sceneReady || window.sceneError);
   const err = await page.evaluate(() => window.sceneError);
@@ -245,6 +246,7 @@ test('personagens: todas as combinações do avatar e retratos', async (b) => {
   const errors = [];
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.route('**/api/weather', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ name: 'Ipatinga', ok: true, tempC: 24, code: 95, isDay: true, cond: 'tempestade', label: 'Tempestade' }) }));
   await page.goto(ORIGIN + '/tests/pixel/demo.html?clean');
   await page.waitForFunction(() => window.sceneReady);
   const ok = await page.evaluate(async () => {

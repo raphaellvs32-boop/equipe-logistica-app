@@ -1,0 +1,142 @@
+<title>Modelos de Letreiro</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=VT323&family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday: a neon sign showroom on a night-city rooftop
+   IDEA the building's rooftop LED sign, shown in four shapes to pick from
+   PICTURE four glowing neon signs stacked, live clock + Ipatinga weather, condition switcher drives all
+   COLOUR fixed night world: deep indigo bg, magenta #FF2BD6 frame, cyan #19E3FF text, green #84BD00 dots
+   TYPE VT323 for the signs (same as the app) + Inter for the interface
+   LAYOUT title + weather switcher on top; four sign cards in one column; phone identical, signs scale down */
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:#0e0b16;color:#e8e4f0;font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:900px;margin:0 auto;padding-block:22px 40px;padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+h1{font-size:clamp(24px,3.2vw,34px);line-height:1.05;letter-spacing:-.02em;margin:0 0 4px;font-weight:800}
+.sub{color:#9f98b5;margin:0 0 18px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:22px}
+.bar b{font-size:13px;color:#9f98b5;margin-right:2px;width:100%}
+.cond{font:600 14px Inter,sans-serif;color:#e8e4f0;background:#1b1626;border:1px solid #352b47;border-radius:20px;padding:7px 13px;min-height:38px;cursor:pointer}
+.cond[aria-pressed=true]{background:#84bd00;border-color:#84bd00;color:#14200a}
+.cond:focus-visible,.pick:focus-visible{outline:3px solid #19e3ff;outline-offset:2px}
+.card{background:linear-gradient(#171326,#120f1e);border:1px solid #2c2440;border-radius:16px;padding:18px;margin-bottom:16px;display:grid;grid-template-columns:1fr auto;gap:12px 16px;align-items:center}
+.card h2{font-size:17px;margin:0;grid-column:1}
+.card p{font-size:13px;color:#9f98b5;margin:2px 0 0;grid-column:1}
+.stage{grid-column:1/-1;background:radial-gradient(120% 140% at 50% 0,#241a3a,#0d0a16);border-radius:12px;padding:26px 14px;display:flex;justify-content:center;align-items:center;overflow:hidden;position:relative}
+.stage::after{content:"";position:absolute;inset:0;background-image:radial-gradient(1px 1px at 20% 30%,#fff5,transparent),radial-gradient(1px 1px at 70% 20%,#fff4,transparent),radial-gradient(1px 1px at 40% 60%,#fff3,transparent),radial-gradient(1px 1px at 85% 55%,#fff4,transparent);pointer-events:none}
+.pick{grid-column:1/-1;justify-self:start;font:700 14px Inter,sans-serif;background:#84bd00;color:#14200a;border:0;border-radius:9px;padding:9px 16px;min-height:42px;cursor:pointer}
+.card[data-on=true]{border-color:#84bd00;box-shadow:0 0 0 2px #84bd0055}
+.badge{grid-column:2;grid-row:1;justify-self:end;align-self:start;font:700 12px Inter;color:#14200a;background:#84bd00;border-radius:10px;padding:3px 9px}
+.badge[hidden]{display:none}
+
+/* ---- o letreiro em si (mesma pegada do app: VT323 ciano sobre caixa escura, borda magenta) ---- */
+.sign{font-family:VT323,monospace;color:#19e3ff;background:#120b1f;border:3px solid #ff2bd6;border-radius:6px;line-height:1;white-space:nowrap;text-shadow:0 0 5px #19e3ff,0 0 12px #ff2bd6;box-shadow:0 0 18px #ff2bd655;display:inline-flex;align-items:center;gap:.4ch;position:relative;z-index:1}
+.sign .d{color:#9be000;text-shadow:0 0 5px #84bd00}
+.sign .ico{filter:drop-shadow(0 0 4px #19e3ff)}
+/* modelo 1: uma linha, grande */
+.m1{font-size:40px;padding:6px 20px 2px}
+/* modelo 2: duas linhas */
+.m2{flex-direction:column;gap:2px;font-size:38px;padding:10px 22px 6px;text-align:center}
+.m2 .ln{display:flex;gap:.4ch;align-items:center}
+/* modelo 3: painel largo + ícone */
+.m3{font-size:30px;padding:8px 18px 4px;min-width:min(680px,86vw);justify-content:center}
+/* modelo 4: compacto + ícone */
+.m4{font-size:26px;padding:5px 14px 2px}
+@media(prefers-reduced-motion:reduce){.sign{text-shadow:none;box-shadow:none}}
+@media(max-width:560px){.m1{font-size:30px}.m2{font-size:28px}.m3{font-size:22px;min-width:0}.m4{font-size:22px}.card{grid-template-columns:1fr}.badge{grid-row:auto;justify-self:start}}
+</style>
+
+<div class="wrap">
+  <h1>Modelos de letreiro</h1>
+  <p class="sub">Topo do prédio, com hora e data de Brasília e o clima de Ipatinga. Escolha a condição para ver como cada modelo fica.</p>
+  <div class="bar" id="conds"><b>Clima de teste</b></div>
+
+  <div class="card" data-on="false" data-m="1">
+    <h2>1 · Maior, uma linha</h2><p>O letreiro de hoje, porém mais largo e com fonte maior. Tudo numa linha.</p>
+    <span class="badge" hidden>Em uso</span>
+    <div class="stage"><div class="sign m1" id="s1"></div></div>
+    <button class="pick" data-m="1">Usar este</button>
+  </div>
+
+  <div class="card" data-on="false" data-m="2">
+    <h2>2 · Duas linhas</h2><p>Mais alto: em cima hora e data, embaixo temperatura e clima. Cabe texto longo com fonte grande.</p>
+    <span class="badge" hidden>Em uso</span>
+    <div class="stage"><div class="sign m2" id="s2"></div></div>
+    <button class="pick" data-m="2">Usar este</button>
+  </div>
+
+  <div class="card" data-on="false" data-m="3">
+    <h2>3 · Painel largo + ícone</h2><p>Telão quase da largura do prédio, com um ícone pixel do tempo antes da temperatura. Mais chamativo.</p>
+    <span class="badge" hidden>Em uso</span>
+    <div class="stage"><div class="sign m3" id="s3"></div></div>
+    <button class="pick" data-m="3">Usar este</button>
+  </div>
+
+  <div class="card" data-on="false" data-m="4">
+    <h2>4 · Compacto + ícone</h2><p>Tamanho parecido com o de hoje, com ícone do clima ao lado da temperatura e a palavra curta.</p>
+    <span class="badge" hidden>Em uso</span>
+    <div class="stage"><div class="sign m4" id="s4"></div></div>
+    <button class="pick" data-m="4">Usar este</button>
+  </div>
+</div>
+
+<script>
+{
+// clima de teste (sem rede): o app usa dados reais de Ipatinga via Open-Meteo
+const CONDS = [
+  { id:'sol',        t:29, label:'Sol',        full:'Céu limpo',   icon:'sun'   },
+  { id:'nuvens',     t:26, label:'Nuvens',     full:'Nublado',     icon:'cloud' },
+  { id:'chuva',      t:21, label:'Chuva',      full:'Chuva',       icon:'rain'  },
+  { id:'tempestade', t:19, label:'Tempestade', full:'Tempestade',  icon:'storm' },
+  { id:'noite',      t:18, label:'Limpo',      full:'Céu limpo',   icon:'moon'  },
+  { id:'neve',       t:2,  label:'Neve',       full:'Neve',        icon:'snow'  },
+];
+// ícones pixel (SVG inline, 20x20, viewBox 10x10)
+const ICON = {
+  sun:   `<rect x="4" y="4" width="2" height="2" fill="#FFE27A"/><rect x="3" y="3" width="4" height="4" fill="#FFD23F"/><rect x="4" y="1" width="2" height="1" fill="#FFE27A"/><rect x="4" y="8" width="2" height="1" fill="#FFE27A"/><rect x="1" y="4" width="1" height="2" fill="#FFE27A"/><rect x="8" y="4" width="1" height="2" fill="#FFE27A"/>`,
+  moon:  `<path d="M3 2 h3 v1 h-2 v4 h2 v1 h-3 z" fill="#F3EDE4"/><rect x="5" y="2" width="2" height="6" fill="#F3EDE4"/><rect x="7" y="3" width="1" height="4" fill="#D9D0C2"/>`,
+  cloud: `<rect x="2" y="5" width="6" height="2" fill="#D7DBE6"/><rect x="3" y="3" width="4" height="2" fill="#E9ECF2"/><rect x="2" y="6" width="6" height="1" fill="#B9C0CE"/>`,
+  rain:  `<rect x="2" y="3" width="6" height="2" fill="#C9CEDA"/><rect x="3" y="2" width="4" height="1" fill="#E3E7EF"/><rect x="3" y="6" width="1" height="2" fill="#7FC4E0"/><rect x="5" y="6" width="1" height="2" fill="#7FC4E0"/><rect x="7" y="6" width="1" height="2" fill="#7FC4E0"/>`,
+  storm: `<rect x="2" y="3" width="6" height="2" fill="#6B6E7A"/><rect x="3" y="2" width="4" height="1" fill="#8A8E9A"/><path d="M5 5 h2 l-1 2 h1 l-2 3 v-2 h-1 z" fill="#FFD23F"/>`,
+  snow:  `<rect x="2" y="3" width="6" height="2" fill="#D7DBE6"/><rect x="3" y="2" width="4" height="1" fill="#F2F5FA"/><rect x="3" y="7" width="1" height="1" fill="#fff"/><rect x="5" y="7" width="1" height="1" fill="#fff"/><rect x="7" y="7" width="1" height="1" fill="#fff"/><rect x="4" y="8" width="1" height="1" fill="#fff"/>`,
+};
+const icoSVG = (k) => `<svg class="ico" width="22" height="22" viewBox="0 0 10 10" shape-rendering="crispEdges" aria-hidden="true">${ICON[k]}</svg>`;
+let cur = CONDS[3]; // começa na tempestade (caso mais longo)
+
+function clock() {
+  const d = new Date(), tz = { timeZone: 'America/Sao_Paulo' };
+  const hm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', ...tz });
+  const wd = d.toLocaleDateString('pt-BR', { weekday: 'short', ...tz }).replace('.', '').toUpperCase().slice(0, 3);
+  const dm = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', ...tz });
+  return { hm, dm: `${wd} ${dm}` };
+}
+const DOT = '<span class="d">·</span>';
+function render() {
+  const c = clock(), w = cur, tmp = `${w.t}°`;
+  document.getElementById('s1').innerHTML = `${c.hm} ${DOT} ${c.dm} ${DOT} ${tmp} ${w.label}`;
+  document.getElementById('s2').innerHTML = `<span class="ln">${c.hm} ${DOT} ${c.dm}</span><span class="ln">${tmp} ${DOT} ${w.full}</span>`;
+  document.getElementById('s3').innerHTML = `${c.hm} ${DOT} ${c.dm} ${DOT} ${icoSVG(w.icon)} ${tmp} ${w.full}`;
+  document.getElementById('s4').innerHTML = `${c.hm} ${DOT} ${c.dm} ${DOT} ${icoSVG(w.icon)} ${tmp}`;
+}
+// botões de condição
+document.getElementById('conds').insertAdjacentHTML('beforeend',
+  CONDS.map((c) => `<button class="cond" data-id="${c.id}" aria-pressed="${c.id === cur.id}">${c.label}${c.id === 'noite' ? ' (noite)' : ''}</button>`).join(''));
+document.getElementById('conds').addEventListener('click', (e) => {
+  const b = e.target.closest('.cond'); if (!b) return;
+  cur = CONDS.find((c) => c.id === b.dataset.id);
+  document.querySelectorAll('.cond').forEach((x) => x.setAttribute('aria-pressed', x.dataset.id === cur.id));
+  render();
+});
+// escolher um modelo
+document.querySelectorAll('.pick').forEach((btn) => btn.addEventListener('click', () => {
+  const m = btn.dataset.m;
+  document.querySelectorAll('.card').forEach((card) => {
+    const on = card.dataset.m === m; card.dataset.on = on; card.querySelector('.badge').hidden = !on;
+  });
+  btn.textContent = 'Escolhido ✓'; setTimeout(() => { btn.textContent = 'Usar este'; }, 1400);
+}));
+render();
+setInterval(render, 1000);
+}
+</script>

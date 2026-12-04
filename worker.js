@@ -184,6 +184,7 @@ export default {
       const method = request.method;
 
       if (method === "POST" && path === "/api/login") return reply(await login(request, env));
+      if (method === "GET" && path === "/api/weather") return send(await weather(env)); // público: só o clima de Ipatinga
 
       // --- tudo abaixo exige sessão ---
       const user = await verifySession(request, env);
@@ -1416,6 +1417,41 @@ async function tts(request, env, user, cors) {
 }
 
 // ---------------------------------------------------------------- utilitários
+// Clima de Ipatinga-MG via Open-Meteo (gratuito, sem chave). Cache de 10 min no KV.
+// Mapeia o código WMO para uma condição simples que o letreiro e a fachada entendem.
+const WMO = {
+  0: ["limpo", "Céu limpo"], 1: ["limpo", "Predomínio de sol"], 2: ["nuvens", "Parcialmente nublado"], 3: ["nublado", "Nublado"],
+  45: ["neblina", "Neblina"], 48: ["neblina", "Neblina"],
+  51: ["garoa", "Garoa"], 53: ["garoa", "Garoa"], 55: ["garoa", "Garoa"], 56: ["garoa", "Garoa"], 57: ["garoa", "Garoa"],
+  61: ["chuva", "Chuva fraca"], 63: ["chuva", "Chuva"], 65: ["chuva_forte", "Chuva forte"],
+  66: ["chuva", "Chuva"], 67: ["chuva_forte", "Chuva forte"],
+  71: ["neve", "Neve"], 73: ["neve", "Neve"], 75: ["neve", "Neve forte"], 77: ["neve", "Neve"],
+  80: ["chuva", "Pancadas de chuva"], 81: ["chuva", "Pancadas de chuva"], 82: ["chuva_forte", "Chuva forte"],
+  85: ["neve", "Neve"], 86: ["neve", "Neve"],
+  95: ["tempestade", "Tempestade"], 96: ["tempestade", "Tempestade com granizo"], 99: ["tempestade", "Tempestade com granizo"],
+};
+async function weather(env) {
+  const key = "weather:ipatinga";
+  try { const c = await env.DB.get(key); if (c) return JSON.parse(c); } catch (e) {}
+  const url = "https://api.open-meteo.com/v1/forecast?latitude=-19.4683&longitude=-42.5369"
+    + "&current=temperature_2m,weather_code,is_day&timezone=America%2FSao_Paulo";
+  let out = { name: "Ipatinga", ok: false };
+  try {
+    const r = await fetch(url, { headers: { accept: "application/json" } });
+    if (r.ok) {
+      const d = await r.json();
+      const cur = d && d.current;
+      if (cur && typeof cur.temperature_2m === "number") {
+        const [cond, label] = WMO[cur.weather_code] || ["nuvens", "Tempo instável"];
+        out = { name: "Ipatinga", ok: true, tempC: Math.round(cur.temperature_2m),
+          code: cur.weather_code, isDay: cur.is_day === 1, cond, label };
+      }
+    }
+  } catch (e) { /* rede indisponível: devolve ok:false, o site cai no relógio simples */ }
+  try { if (out.ok) await env.DB.put(key, JSON.stringify(out), { expirationTtl: 600 }); } catch (e) {}
+  return out;
+}
+
 async function readJson(request) {
   try { const b = await request.json(); return b && typeof b === "object" ? b : {}; } catch (e) { return {}; }
 }

@@ -55,6 +55,7 @@ async function setup(browser, { width = 1366, height = 820, mode = 'stub', mock 
   });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   await page.route('**/mockapi/**', (route) => mock.handle(route));
+  await page.route('**/api/weather', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ name: 'Ipatinga', ok: true, tempC: 24, code: 95, isDay: true, cond: 'tempestade', label: 'Tempestade' }) }));
   if (mode === 'no3d') {
     // sem cena de verdade: nem motor pixel, nem 3D, nem personagens, nem three.js
     for (const pat of ['**/js/scene/engine.js', '**/js/scene/pixel/**', '**/js/scene/characters.js', '**/vendor/three/**']) await page.route(pat, (r) => r.fulfill({ status: 404, body: 'sem cena' }));

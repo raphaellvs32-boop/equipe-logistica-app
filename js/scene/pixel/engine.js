@@ -51,7 +51,7 @@ const CSS = `
 .px-tag{position:absolute;transform:translate(-50%,0);background:#1C1420;color:#fff;font-size:max(11px,calc(var(--u)*6));line-height:1;padding:.1em .35em;border-radius:2px;white-space:nowrap}
 .px-neon{position:absolute;transform:translate(-50%,-50%);font-size:max(13px,calc(var(--u)*11));line-height:1;color:#19E3FF;background:#120B1FDD;border:max(1px,calc(var(--u)*.7)) solid #FF2BD6;border-radius:4px;padding:.06em .4em 0;white-space:nowrap;text-shadow:0 0 4px #19E3FF,0 0 10px #FF2BD6;box-shadow:0 0 calc(var(--u)*4) #FF2BD666}
 .px-neon b{color:#9BE000;font-weight:400;text-shadow:0 0 4px #84BD00}
-.px-neon.ext{background:transparent;border:0;box-shadow:none;font-size:max(14px,calc(var(--u)*12.5))}
+.px-neon.ext{background:transparent;border:0;box-shadow:none;font-size:max(12px,calc(var(--u)*10))}
 .px-flr{position:absolute;transform:translateY(-50%);font-size:max(10px,calc(var(--u)*6.4));line-height:1.1;color:#F3EDE4;white-space:nowrap;pointer-events:auto;cursor:pointer;background:#1C142099;padding:.05em .35em;border-radius:2px;border-left:max(2px,calc(var(--u)*1.2)) solid var(--c,#84BD00)}
 .px-flr:hover{background:#1C1420}
 @media (prefers-reduced-motion:reduce){.px-neon{text-shadow:none}}
@@ -212,6 +212,24 @@ export async function createScene(container, { agents = [], sectors = [], floors
   const timers = [];
   const wait = (sec) => new Promise((res) => timers.push({ t: sec, res }));
   let disposed = false;
+
+  // ---- clima de Ipatinga (Open-Meteo via /api/weather): alimenta o letreiro e a fachada
+  let weather = { ok: false };
+  let weatherTimer = 0;
+  async function loadWeather() {
+    try {
+      const r = await fetch('/api/weather', { headers: { accept: 'application/json' } });
+      if (r.ok) { const d = await r.json(); if (d && d.ok && typeof d.tempC === 'number') weather = d; }
+    } catch (e) { /* sem rede: mantém o último valor e cai no relógio simples */ }
+  }
+  function localHour() {
+    try {
+      const t = new Date().toLocaleTimeString('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false });
+      const [h, m] = t.split(':').map(Number); return h + m / 60;
+    } catch (e) { const d = new Date(); return d.getHours() + d.getMinutes() / 60; }
+  }
+  loadWeather();
+  weatherTimer = setInterval(() => { if (!disposed) loadWeather(); }, 900000);
 
   function cancelWalk(p) { p.route = null; const f = p.onArrive; p.onArrive = null; f && f(); }
   function walkTo(p, tile, sp = SPEED_SCRIPT) {
@@ -550,24 +568,72 @@ export async function createScene(container, { agents = [], sectors = [], floors
 
   // ---------------------------------------------------------------- fachada (vista externa)
   const stars = Array.from({ length: 46 }, () => [rnd() * W, rnd() * 120, rnd()]);
+  const rainDrops = Array.from({ length: 96 }, () => [rnd() * (W + 40), rnd() * 210, 0.55 + rnd() * 0.8]);
+  const snowFlakes = Array.from({ length: 70 }, () => [rnd() * W, rnd() * 210, 0.4 + rnd() * 0.8, rnd() * 6.28]);
   const skyline = []; for (let x = -4; x < W; ) { const w = 14 + (rnd() * 22 | 0); skyline.push([x, w, 40 + (rnd() * 60 | 0)]); x += w + 2; }
   const walkers = [0, 1, 2].map((i) => ({ look: normalizeLook(agents[(i * 7 + 3) % Math.max(1, agents.length)]?.look), x: rnd() * W, v: (i % 2 ? -1 : 1) * (10 + rnd() * 8), y: 190 + i * 3 }));
   const BX = 96, BW = 128;
-  const SKY = [[0, [20, 15, 36]], [70, [36, 24, 58]], [120, [58, 35, 80]], [182, [138, 74, 94]]];
+  const lerp = (a, b, t) => a.map((v, k) => Math.round(v + (b[k] - v) * t));
+  let skyStops = [[0, [20, 15, 36]], [182, [60, 40, 80]]];
   function skyColor(y) {
-    let i = 0; while (i < SKY.length - 2 && y > SKY[i + 1][0]) i++;
-    const [y0, a] = SKY[i], [y1, b] = SKY[i + 1], t = Math.max(0, Math.min(1, (y - y0) / (y1 - y0)));
-    const c = a.map((v, k) => Math.round(v + (b[k] - v) * t));
-    return `rgb(${c[0]},${c[1]},${c[2]})`;
+    let i = 0; while (i < skyStops.length - 2 && y > skyStops[i + 1][0]) i++;
+    const [y0, a] = skyStops[i], [y1, b] = skyStops[i + 1], t = Math.max(0, Math.min(1, (y - y0) / (y1 - y0)));
+    const c = lerp(a, b, t); return `rgb(${c[0]},${c[1]},${c[2]})`;
+  }
+  // decide céu (cor, dia/noite) a partir do clima atual e da hora local
+  const SHORT = { limpo: 'Limpo', nuvens: 'Nuvens', nublado: 'Nublado', garoa: 'Garoa', chuva: 'Chuva', chuva_forte: 'Chuva', tempestade: 'Tempestade', neve: 'Neve', neblina: 'Neblina' };
+  function computeSky() {
+    const hr = localHour();
+    const cond = weather.ok ? weather.cond : 'limpo';
+    const night = weather.ok ? !weather.isDay : (hr < 6 || hr >= 18.5);
+    const dawn = hr >= 5 && hr < 7.5, dusk = hr >= 17 && hr < 19;
+    let top, bot;
+    if (night) { top = [16, 16, 34]; bot = [44, 32, 66]; }
+    else if (dawn || dusk) { top = [74, 52, 100]; bot = [242, 150, 108]; }
+    else { top = [84, 160, 226]; bot = [198, 226, 242]; }
+    const grey = cond === 'nublado' ? 0.55 : (cond === 'chuva' ? 0.6 : (cond === 'chuva_forte' || cond === 'tempestade') ? 0.82 : (cond === 'nuvens' || cond === 'garoa' || cond === 'neblina') ? 0.32 : (cond === 'neve') ? 0.4 : 0);
+    if (grey) { const g = night ? [50, 52, 64] : [116, 120, 130]; top = lerp(top, g, grey * 0.7); bot = lerp(bot, lerp(g, night ? [70, 72, 86] : [168, 172, 180], 0.4), grey); }
+    skyStops = [[0, top], [182, bot]];
+    return { hr, cond, night };
+  }
+  function puff(x, y, c, c2) { R(x, y + 6, 34, 6, c); R(x + 6, y + 2, 22, 6, c); R(x + 12, y, 12, 5, c); R(x + 2, y + 6, 30, 2, c2); R(x + 8, y + 2, 16, 2, c2); }
+  function drawCelestial(sky) {
+    const covered = ['nublado', 'chuva', 'chuva_forte', 'tempestade'].includes(sky.cond);
+    if (sky.night) { const mx = 40, my = 20; R(mx + 1, my - 4, 6, 1, '#F3EDE4'); R(mx, my - 3, 8, 6, '#F3EDE4'); R(mx + 1, my + 3, 6, 1, '#F3EDE4'); R(mx + 2, my - 3, 4, 2, '#FFFDF7'); R(mx + 1, my + 1, 2, 2, '#D9D0C2'); return; }
+    if (covered) return;
+    const t = Math.max(0, Math.min(1, (sky.hr - 6) / 12)), sx = Math.round(20 + t * (W - 40)), sy = Math.round(150 - Math.sin(t * Math.PI) * 120);
+    R(sx - 6, sy - 1, 14, 3, '#FFE27A'); R(sx - 1, sy - 6, 3, 14, '#FFE27A');
+    R(sx - 4, sy - 4, 9, 9, '#FFD23F'); R(sx - 3, sy - 3, 7, 7, '#FFE27A'); R(sx - 2, sy - 2, 3, 3, '#FFF3C4');
+  }
+  function drawClouds(sky) {
+    const n = (sky.cond === 'nuvens' || sky.cond === 'garoa') ? 2 : (sky.cond === 'nublado' || sky.cond === 'chuva') ? 4 : (sky.cond === 'chuva_forte' || sky.cond === 'tempestade') ? 5 : (sky.cond === 'neblina' || sky.cond === 'neve') ? 3 : 0;
+    if (!n) return;
+    const dark = sky.cond === 'tempestade' || sky.cond === 'chuva_forte';
+    const c = dark ? '#43434F' : sky.night ? '#565264' : '#E9ECF2', c2 = dark ? '#35353F' : sky.night ? '#656074' : '#FBFCFE';
+    for (let i = 0; i < n; i++) { const base = (i * 83 + 17) % 260; const x = Math.round(((base + time * (6 + i * 2)) % (W + 80)) - 40); const y = 12 + (i * 11) % 46; puff(x, y, c, c2); }
+  }
+  function drawWeatherFront(sky) {
+    const c = sky.cond;
+    if (['garoa', 'chuva', 'chuva_forte', 'tempestade'].includes(c)) {
+      const heavy = c === 'chuva_forte' || c === 'tempestade', cnt = c === 'garoa' ? 28 : heavy ? 96 : 60, spd = heavy ? 300 : 190, len = heavy ? 7 : 5;
+      ctx.globalAlpha = heavy ? 0.7 : 0.5;
+      for (let i = 0; i < cnt; i++) { const d = rainDrops[i % rainDrops.length]; const x = Math.round((d[0] + time * 40 + (1 - d[2]) * 6) % (W + 40) - 20); const y = Math.round((d[1] + time * spd * d[2]) % 212); R(x, y, 1, len, '#BFE8FF'); }
+      ctx.globalAlpha = 1;
+    }
+    if (c === 'neve') { ctx.globalAlpha = 0.9; for (let i = 0; i < snowFlakes.length; i++) { const f = snowFlakes[i]; const y = Math.round((f[1] + time * 40 * f[2]) % 212); const x = Math.round((f[0] + Math.sin(time * 0.7 + f[3]) * 6 + W) % W); R(x, y, 2, 2, '#FFFFFF'); } ctx.globalAlpha = 1; }
+    if (c === 'neblina') { ctx.globalAlpha = 0.22; for (let y = 150; y < 204; y += 6) R(0, Math.round(y + (time * 4) % 6), W, 3, '#E8ECF2'); ctx.globalAlpha = 1; }
+    if (c === 'tempestade' && ((time * 0.7) % 4) < 0.12) { ctx.globalAlpha = 0.5; R(0, 0, W, 212, '#FFFFFF'); ctx.globalAlpha = 1; }
   }
   const FLOOR_BANDS = [[152, 182], [124, 152], [96, 124], [70, 96]];   // y0, y1 por andar (térreo → cobertura)
   function drawExterior(dt) {
     const old = useCtx(ctx);
     try {
-      // céu ao entardecer
+      // céu conforme o clima e a hora de Ipatinga
+      const sky = computeSky();
       for (let y = 0; y < 182; y += 2) R(0, y, W, 2, skyColor(y));
-      for (const [x, y, k] of stars) if (((time * 0.8 + k * 7) % 5) > 0.4) R(x, y, 1, 1, k > 0.7 ? '#FFF6C9' : '#BFB3D6');
-      R(35, 21, 6, 1, '#F3EDE4'); R(34, 22, 8, 6, '#F3EDE4'); R(35, 28, 6, 1, '#F3EDE4'); R(36, 22, 4, 2, '#FFFDF7'); R(35, 26, 2, 2, '#D9D0C2');
+      if (sky.night) for (const [x, y, k] of stars) if (((time * 0.8 + k * 7) % 5) > 0.4) R(x, y, 1, 1, k > 0.7 ? '#FFF6C9' : '#BFB3D6');
+      drawCelestial(sky);
+      drawClouds(sky);
       // cidade ao fundo
       for (const [x, w, hh] of skyline) {
         R(x, 182 - hh, w, hh, '#2A2040'); R(x, 182 - hh, w, 1, '#3A2E55');
@@ -610,12 +676,13 @@ export async function createScene(container, { agents = [], sectors = [], floors
       R(BX + 63, g0 + 7, 2, g1 - g0 - 7, '#5F8A00'); R(BX + 52, g0 + 7, 24, 3, '#E9F8FF');
       R(BX + 44, g1, 40, 2, '#9AA3AE');
       // estrutura e letreiro no topo
-      R(BX + 22, 48, 3, 18, '#3A3F48'); R(BX + BW - 25, 48, 3, 18, '#3A3F48'); R(BX + 22, 56, BW - 44, 2, '#3A3F48');
+      const NX = BX - 16, NW = BW + 32;
+      R(BX + 22, 48, 3, 18, '#3A3F48'); R(BX + BW - 25, 48, 3, 18, '#3A3F48'); R(NX + 22, 56, NW - 44, 2, '#3A3F48');
       const glow = 0.85 + Math.sin(time * 3) * 0.05 + (((time * 7) | 0) % 37 === 0 ? -0.3 : 0);
-      R(BX + 6, 24, BW - 12, 26, '#120B1F');
+      R(NX, 24, NW, 26, '#120B1F');
       ctx.globalAlpha = Math.max(0.4, glow);
-      R(BX + 6, 24, BW - 12, 2, '#FF2BD6'); R(BX + 6, 48, BW - 12, 2, '#FF2BD6'); R(BX + 6, 24, 2, 26, '#FF2BD6'); R(BX + BW - 8, 24, 2, 26, '#FF2BD6');
-      R(BX + 9, 27, BW - 18, 1, '#19E3FF'); R(BX + 9, 46, BW - 18, 1, '#19E3FF');
+      R(NX, 24, NW, 2, '#FF2BD6'); R(NX, 48, NW, 2, '#FF2BD6'); R(NX, 24, 2, 26, '#FF2BD6'); R(NX + NW - 2, 24, 2, 26, '#FF2BD6');
+      R(NX + 3, 27, NW - 6, 1, '#19E3FF'); R(NX + 3, 46, NW - 6, 1, '#19E3FF');
       ctx.globalAlpha = 1;
       // postes, árvores
       for (const lx of [56, 262]) {
@@ -629,6 +696,7 @@ export async function createScene(container, { agents = [], sectors = [], floors
         w.x += w.v * dt; if (w.x > W + 8) w.x = -8; if (w.x < -8) w.x = W + 8;
         drawPerson(w.look, w.x, w.y, { dir: w.v > 0 ? 'right' : 'left', frame: ((time * 5) | 0) % 2 });
       }
+      drawWeatherFront(sky);
     } finally { useCtx(old); }
   }
 
@@ -718,7 +786,12 @@ export async function createScene(container, { agents = [], sectors = [], floors
     renderSigns();
     renderDyn();
     clockT -= dt;
-    if (neonEl && clockT <= 0) { clockT = 1; const c = clockText(); neonEl.innerHTML = `${esc(c.hm)} <b>·</b> ${esc(c.rest)}`; }
+    if (neonEl && clockT <= 0) {
+      clockT = 1; const c = clockText();
+      let w = weather.ok ? ` <b>·</b> ${esc(weather.tempC + '°')}` : '';
+      if (weather.ok && view === 'exterior') { const sh = weather.cond === 'limpo' && weather.isDay ? 'Sol' : SHORT[weather.cond]; if (sh) w += ` ${esc(sh)}`; }
+      neonEl.innerHTML = `${esc(c.hm)} <b>·</b> ${esc(c.rest)}${w}`;
+    }
   }
   render(0);
   raf = requestAnimationFrame(frame);
@@ -769,6 +842,7 @@ export async function createScene(container, { agents = [], sectors = [], floors
       if (disposed) return;
       disposed = true;
       cancelAnimationFrame(raf);
+      clearInterval(weatherTimer);
       ro?.disconnect(); removeEventListener('resize', fit);
       for (const p of [...people, ...users.values()]) cancelWalk(p);
       for (const t of timers.splice(0)) t.res();
