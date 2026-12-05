@@ -18,6 +18,13 @@ export function luminance(hex) {
   const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
   return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 }
+// bloco com profundidade: sombra projetada + luz no topo/esquerda + base escura (dá volume)
+export function box3(x, y, w, h, base, hi, lo) {
+  R(x + 1, y + 1, w, h, '#00000022');
+  R(x, y, w, h, base);
+  if (hi) { R(x, y, w, 1, hi); R(x, y, 1, h, hi); }
+  if (lo) { R(x, y + h - 1, w, 1, lo); R(x + w - 1, y, 1, h, lo); }
+}
 
 // ------------------------------------------------------------------ avatar
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -165,29 +172,41 @@ export function drawAvatarPortrait(avatar, canvas) {
 }
 
 // ------------------------------------------------------------------ pisos e paredes
+// Clima claro: madeira quente nas salas de trabalho, pedra fria em recepção/portaria/copa/depósito.
 export const FLOOR_STYLE = {
-  blue: ['#B9CFDC', '#ADC4D3'], concrete: ['#C9C3B8', '#BDB6AA'], wood: ['#E7B985', '#D9A673'], green: ['#C9DCA6', '#BCD197'],
-  stone: ['#DDD5C8', '#CFC6B7'], dark: ['#B98258', '#A8734B'], grey: ['#C7C6CF', '#BABAC4'], warm: ['#E2B58C', '#D4A67C'],
-  terrace: ['#86B35E', '#79A553'], hall: ['#E3D8C7', '#D6CAB7'], lilac: ['#CFC6DE', '#C2B8D3'], teal: ['#BFDAD4', '#B0CDC6'],
-  rose: ['#E3C3C8', '#D7B3B9'], mint: ['#D3E3BC', '#C5D8AC'],
+  wood: ['#E3B788', '#D7A775'], warm: ['#E3B788', '#D7A775'], dark: ['#CF9D66', '#C18D57'],
+  blue: ['#E0B488', '#D4A679'], green: ['#E2B986', '#D6AB78'], grey: ['#DCB68E', '#D0A880'],
+  lilac: ['#E0B78E', '#D4A980'], teal: ['#DEB88E', '#D2AA80'], rose: ['#E4B98E', '#D8AB80'], mint: ['#E1B98C', '#D5AB7E'],
+  concrete: ['#CDC6B6', '#BFB7A6'], stone: ['#D8CFBD', '#CAC1AE'], hall: ['#DED3BF', '#D0C4AE'],
+  terrace: ['#86B35E', '#79A553'],
 };
+const WOOD_T = new Set(['wood', 'warm', 'dark', 'blue', 'green', 'grey', 'lilac', 'teal', 'rose', 'mint']);
+const TILE_T = new Set(['concrete', 'stone', 'hall']);
 
 export function drawFloorTile(t, x, y) {
   const X = x * T, Y = y * T;
   const [a, b] = FLOOR_STYLE[t] || FLOOR_STYLE.hall;
   R(X, Y, T, T, a);
-  if (t === 'wood' || t === 'dark' || t === 'warm') { R(X, Y + 3, T, 1, b); R(X, Y + 7, T, 1, b); R(X + ((y * 5) % 8), Y, 1, 3, b); R(X + ((y * 5 + 4) % 8), Y + 4, 1, 3, b); }
-  else if (t === 'terrace') { if ((x + y) % 2) R(X + 2, Y + 2, 1, 1, b); R(X + 5, Y + 5, 1, 1, b); }
-  else if (t === 'hall' || t === 'stone' || t === 'concrete') { R(X, Y + 7, T, 1, b); R(X + 7, Y, 1, T, b); }
-  else if ((x + y) % 2) R(X, Y, T, T, b);
+  if (WOOD_T.has(t)) {
+    R(X, Y + 7, T, 1, shade(a, -0.10));                         // junta da tábua
+    const gx = ((x * 7 + y * 5) % 4) * 2;
+    R(X + gx, Y + 2, 1, 2, shade(a, -0.06)); R(X + ((gx + 4) % 8), Y + 5, 1, 2, shade(a, -0.06)); // veios
+  } else if (TILE_T.has(t)) {
+    R(X, Y + 7, T, 1, b); R(X + 7, Y, 1, T, b);                 // rejunte
+  } else if (t === 'terrace') {
+    if ((x + y) % 2) R(X + 2, Y + 2, 1, 1, b); R(X + 5, Y + 5, 1, 1, b);
+  } else if ((x + y) % 2) R(X, Y, T, T, b);
 }
 
 export function drawWall(x, y, below, win) {
   const X = x * T, Y = y * T;
-  R(X, Y, T, T, '#4B3140'); R(X, Y, T, 1, '#7D5868');
-  if (below) {
-    R(X, Y + 5, T, 3, win ? '#9FD3E8' : '#F0E2CC'); R(X, Y + 7, T, 1, win ? '#6FA6CD' : '#B89B7A');
-    if (win) R(X + 3, Y + 5, 1, 3, '#F0E2CC');
+  R(X, Y, T, T, '#E3D8C4');                                     // parede creme
+  R(X, Y, T, 1, '#F1E9D9'); R(X, Y, 1, T, '#EDE4D1');           // luz topo/esquerda
+  R(X, Y + T - 1, T, 1, '#C2B393'); R(X + T - 1, Y, 1, T, '#C8B997'); // base/direita escura
+  R(X + 1, Y + 1, T - 2, T - 2, '#D9CCB3');                     // miolo
+  if (below) {                                                  // rodapé / janela voltados ao interior
+    R(X, Y + 5, T, 3, win ? '#BFE0EE' : '#CBBD9E'); R(X, Y + 7, T, 1, win ? '#7FB2CF' : '#B0A07E');
+    if (win) R(X + 3, Y + 5, 1, 3, '#EAF4F9');
   }
 }
 
@@ -196,20 +215,20 @@ const BOOKS = ['#7A2E2E', '#27314A', '#2D6A4F', '#8A6A2A', '#4A3A5A', '#9C5361']
 export function drawObj(o, time = 0, extra = {}) {
   const X = o.x * T, Y = o.y * T, w = o.w * T, h = o.h * T;
   switch (o.k) {
-    case 'rug': R(X, Y, w, h, o.c || '#9C4F3E'); R(X + 2, Y + 2, w - 4, h - 4, shade(o.c || '#9C4F3E', 0.1)); R(X + 4, Y + 4, w - 8, h - 8, shade(o.c || '#9C4F3E', 0.17)); break;
+    case 'rug': { const c = o.c || '#9C4F3E'; R(X + 1, Y + 2, w, h, '#0000001a'); R(X, Y, w, h, shade(c, -0.12)); R(X + 2, Y + 2, w - 4, h - 4, c); R(X + 4, Y + 4, w - 8, h - 8, shade(c, 0.12)); break; }
     case 'desk': {
-      R(X, Y + 1, w, 6, '#B97A45'); R(X, Y + 6, w, 2, '#8A5530');
-      R(X + 4, Y - 3, 8, 6, '#E5DAC3'); R(X + 5, Y - 2, 6, 3, '#2E4A5C');
+      box3(X, Y + 1, w, 7, '#B47C45', '#C89056', '#8A5530');
+      R(X + 4, Y - 3, 8, 6, '#D8CFC0'); R(X + 4, Y - 3, 8, 1, '#EFE9DF'); R(X + 5, Y - 2, 6, 3, '#1A1F27');
       const blink = ((time * 2 + o.x) | 0) % 3;
       R(X + 6, Y - 2, 2, 1, '#7FE0FF'); if (blink) R(X + 8, Y - 1, 2, 1, '#84BD00');
       R(X + 5, Y + 3, 6, 1, '#3A3A3A'); R(X + 13, Y + 2, 2, 2, WHITE);
       if (o.mug) R(X + 1, Y + 2, 2, 2, '#C0392B');
       break;
     }
-    case 'bossdesk': R(X, Y, w, 7, '#7A4A2A'); R(X, Y + 6, w, 2, '#5A3420'); R(X + 2, Y + 1, w - 4, 1, '#94603A'); R(X + 8, Y + 1, 8, 4, '#2E4A5C'); R(X + 9, Y + 2, 3, 1, '#7FE0FF'); R(X + 2, Y + 2, 4, 3, WHITE); R(X + w - 5, Y + 2, 2, 2, '#84BD00'); break;
-    case 'files': R(X + 1, Y, 6, T, '#9AA3AE'); R(X + 1, Y + 3, 6, 1, '#7A838E'); R(X + 3, Y + 1, 2, 1, '#5F6B79'); R(X + 3, Y + 5, 2, 1, '#5F6B79'); break;
-    case 'printer': R(X, Y + 1, w - 2, 6, '#D6D9DE'); R(X + 2, Y, 8, 2, WHITE); R(X, Y + 5, w - 2, 2, '#9AA3AE'); R(X + 10, Y + 2, 2, 1, '#84BD00'); break;
-    case 'plant': R(X + 2, Y + 4, 4, 4, '#A0522D'); R(X + 2, Y + 4, 4, 1, '#C06A3A'); R(X + 1, Y, 6, 4, '#3F8F5A'); R(X + 2, Y - 2, 4, 3, '#4FA86A'); R(X + 3, Y - 3, 2, 2, '#62BF7C'); break;
+    case 'bossdesk': box3(X, Y, w, 7, '#8A5A34', '#A8743C', '#5A3420'); R(X + 8, Y + 1, 8, 4, '#D8CFC0'); R(X + 8, Y + 1, 8, 1, '#EFE9DF'); R(X + 9, Y + 2, 6, 2, '#1A1F27'); R(X + 10, Y + 2, 2, 1, '#7FE0FF'); R(X + 2, Y + 2, 4, 3, WHITE); R(X + w - 5, Y + 2, 2, 2, '#84BD00'); break;
+    case 'files': R(X + 2, Y + 1, 6, T, '#0000001a'); R(X + 1, Y, 6, T, '#9AA3AE'); R(X + 1, Y, 6, 1, '#B9C0C8'); R(X + 1, Y + 3, 6, 1, '#7A838E'); R(X + 3, Y + 1, 2, 1, '#5F6B79'); R(X + 3, Y + 5, 2, 1, '#5F6B79'); break;
+    case 'printer': R(X + 1, Y + 2, w - 2, 6, '#0000001a'); R(X, Y + 1, w - 2, 6, '#D6D9DE'); R(X + 2, Y, 8, 2, WHITE); R(X, Y + 5, w - 2, 2, '#9AA3AE'); R(X + 10, Y + 2, 2, 1, '#84BD00'); break;
+    case 'plant': R(X + 2, Y + 7, 5, 2, '#0000001f'); R(X + 2, Y + 4, 4, 4, '#A0522D'); R(X + 2, Y + 4, 4, 1, '#C06A3A'); R(X + 1, Y, 6, 5, '#3F8F5A'); R(X + 2, Y - 2, 4, 3, '#4FA86A'); R(X + 3, Y - 3, 2, 2, '#62BF7C'); R(X, Y + 2, 1, 3, '#3F8F5A'); R(X + 6, Y + 2, 1, 3, '#3F8F5A'); break;
     case 'board': // quadro branco com Curva S
       R(X, Y + 1, w, 6, '#F4F4F0'); R(X, Y + 6, w, 1, '#9AA3AE'); R(X, Y + 1, w, 1, '#B8C0C8');
       for (let i = 0; i < w - 4; i += 2) R(X + 2 + i, Y + 5 - Math.round(3 / (1 + Math.exp(-(i - (w - 4) / 2) / 3))), 2, 1, '#5F8A00');
@@ -227,24 +246,24 @@ export function drawObj(o, time = 0, extra = {}) {
       break;
     }
     case 'rack': for (let i = 0; i < o.w; i++) { R(X + i * T, Y, T, T, '#3D3D44'); R(X + i * T + 1, Y + 1, 6, 3, ['#B8864E', '#A8743C', '#C9955A'][(o.x + i) % 3]); R(X + i * T + 1, Y + 5, 6, 2, '#A8743C'); } R(X, Y, w, 1, '#E07B2A'); R(X, Y + 4, w, 1, '#E07B2A'); break;
-    case 'boxes': R(X, Y + 1, 7, 6, '#B8864E'); R(X, Y + 3, 7, 1, '#8A5530'); R(X + 2, Y - 2, 5, 4, '#C9955A'); break;
+    case 'boxes': box3(X, Y + 1, 7, 6, '#B8864E', '#C9955A', '#8A5530'); R(X + 2, Y - 2, 5, 4, '#C9955A'); R(X + 2, Y - 2, 5, 1, '#D9A86A'); break;
     case 'pallet': R(X, Y + 5, w, 2, '#A8743C'); R(X + 1, Y + 1, w - 2, 4, '#7FA6C9'); R(X + 1, Y + 1, w - 2, 1, '#9FC1DD'); break;
     case 'forklift': R(X + 1, Y + 2, 6, 5, '#E0B43A'); R(X + 2, Y, 3, 3, '#2B2F38'); R(X + 7, Y, 1, 7, '#5F6B79'); R(X + 1, Y + 7, 2, 1, SHOE); R(X + 5, Y + 7, 2, 1, SHOE); break;
-    case 'counter': R(X, Y, w, 7, '#DFE4EA'); R(X, Y + 6, w, 2, '#9AA3AE'); R(X + 2, Y - 2, 5, 5, '#2B2F38'); R(X + 3, Y + 1, 3, 1, '#C0392B'); R(X + 11, Y + 1, 3, 3, WHITE); break;
+    case 'counter': box3(X, Y, w, 7, '#CDBF9F', '#E0D4B8', '#A99A76'); R(X + 2, Y - 2, 5, 5, '#2B2F38'); R(X + 3, Y + 1, 3, 1, '#C0392B'); R(X + 11, Y + 1, 3, 3, WHITE); break;
     case 'vending': R(X, Y, T, h, '#C0392B'); R(X + 1, Y + 1, 5, 10, '#9FD3E8'); for (let i = 0; i < 4; i++) R(X + 2, Y + 2 + i * 2, 3, 1, ['#D99A2B', '#84BD00', '#7E6BB0', WHITE][i]); R(X + 6, Y + 3, 1, 4, '#2B2F38'); break;
-    case 'cooler': R(X + 2, Y + 3, 4, 5, '#EEF2F6'); R(X + 2, Y - 1, 4, 4, '#6FC3E8'); R(X + 3, Y, 1, 2, '#BFE8FF'); break;
-    case 'sofa': R(X, Y, w, 8, o.c || '#A8503C'); R(X, Y, w, 3, shade(o.c || '#A8503C', -0.08)); for (let i = 0; i < o.w; i++) R(X + i * T + 1, Y + 3, 6, 4, shade(o.c || '#A8503C', 0.1)); break;
-    case 'armchair': R(X, Y, 8, 8, '#4A6A8A'); R(X + 1, Y + 3, 6, 4, '#6B8FB0'); break;
-    case 'ctable': R(X, Y + 1, w, 5, '#6B4A30'); R(X + 1, Y + 1, w - 2, 1, '#8A6440'); R(X + 4, Y + 2, 3, 2, WHITE); break;
+    case 'cooler': R(X + 2, Y + 7, 5, 2, '#0000001f'); R(X + 1, Y + 2, 5, 6, '#EEF2F6'); R(X + 1, Y + 2, 1, 6, '#FFFFFF'); R(X + 1, Y - 1, 5, 4, '#6FC3E8'); R(X + 2, Y, 2, 2, '#BFE8FF'); R(X + 1, Y + 5, 5, 1, '#D9A76A'); break;
+    case 'sofa': { const c = o.c || '#9A6A3F'; box3(X, Y, w, 8, c, shade(c, 0.1), shade(c, -0.16)); for (let i = 0; i < o.w; i++) R(X + i * T + 1, Y + 3, 6, 4, shade(c, 0.15)); break; }
+    case 'armchair': { const c = o.c || '#9A6A3F'; box3(X, Y, 8, 8, c, shade(c, 0.12), shade(c, -0.16)); R(X + 2, Y + 3, 4, 4, shade(c, 0.16)); break; }
+    case 'ctable': box3(X, Y + 1, w, 5, '#8A5A38', '#A8744C', '#5A3A22'); R(X + 4, Y + 2, w - 8, 2, '#D8CFC0'); break;
     case 'table':
-      R(X, Y, w, h, '#8A5A38'); R(X + 1, Y + 1, w - 2, 1, '#A8744C');
+      box3(X, Y, w, h, '#8A5A38', '#A8744C', '#5A3A22');
       for (let i = 1; i < o.w; i += 2) { R(X + i * T, Y - 3, 6, 3, '#2B313B'); R(X + i * T, Y + h, 6, 3, '#2B313B'); }
       if (o.papers) for (let i = 0; i < o.w; i += 2) R(X + i * T + 3, Y + 2, 3, 2, WHITE);
       break;
-    case 'shelf': R(X, Y, w, 8, '#5A3E28'); for (let i = 0; i < w - 2; i += 2) R(X + 1 + i, Y + 1, 2, 5, BOOKS[(i / 2 + o.x) % 6]); break;
-    case 'reception': R(X, Y, w, 7, '#5F6B79'); R(X, Y, w, 2, '#84BD00'); R(X + 4, Y + 3, 6, 2, '#2E4A5C'); R(X + w - 8, Y + 3, 3, 2, WHITE); break;
+    case 'shelf': box3(X, Y, w, 8, '#5A3E28', '#7A5636', '#3A2818'); for (let i = 0; i < w - 2; i += 2) R(X + 1 + i, Y + 1, 2, 5, BOOKS[(i / 2 + o.x) % 6]); break;
+    case 'reception': box3(X, Y, w, 7, '#B47C45', '#C89056', '#8A5530'); R(X, Y, w, 2, '#84BD00'); R(X + 4, Y + 3, 6, 2, '#1A1F27'); R(X + w - 8, Y + 3, 3, 2, WHITE); break;
     case 'planter': R(X, Y + 2, w, 6, '#8A5A38'); for (let i = 0; i < w; i += 3) { R(X + i + 1, Y - 1, 3, 4, '#3F8F5A'); R(X + i + 2, Y - 3, 2, 3, '#62BF7C'); } break;
-    case 'bench': R(X, Y + 2, w, 4, '#B97A45'); R(X, Y + 5, w, 1, '#8A5530'); break;
+    case 'bench': box3(X, Y + 2, w, 4, '#B97A45', '#C89056', '#8A5530'); break;
     case 'epi': // bancada com EPIs: capacetes, coletes, luvas
       R(X, Y + 1, w, 6, '#8A8F98'); R(X, Y + 6, w, 2, '#5F6B79'); R(X, Y + 1, w, 1, '#B9C0C8');
       for (let i = 0; i < o.w; i++) {
